@@ -4,12 +4,20 @@ import (
 	"encoding/json"
 	"net/http"
 
+	"github.com/754studio/consultant-v2/internal/billing"
+	"github.com/754studio/consultant-v2/internal/dialogue"
+	"github.com/754studio/consultant-v2/internal/inquiry"
 	"github.com/754studio/consultant-v2/internal/workspace"
 )
 
 // API holds HTTP dependencies for 754Studio.
 type API struct {
 	Workspace *workspace.Service
+	Dialogue  *dialogue.Service
+	Inquiry   *inquiry.Service
+	Billing   *billing.Service
+	Installs  *InstallStore
+	Studio    *StudioSettings
 }
 
 // NewMux wires HTTP routes for 754Studio.
@@ -28,6 +36,20 @@ func NewMux(api *API) *http.ServeMux {
 		mux.HandleFunc("POST /v1/auth/password/forgot", api.handlePasswordForgot)
 		mux.HandleFunc("POST /v1/auth/password/reset", api.handlePasswordReset)
 	}
+
+	mux.HandleFunc("GET /v1/installs/{installKey}/config", api.handleInstallConfig)
+	mux.HandleFunc("POST /v1/installs/{installKey}/turns", api.handleInstallTurn)
+	mux.HandleFunc("POST /v1/installs/{installKey}/inquiries", api.handleInstallInquiry)
+	mux.HandleFunc("POST /v1/installs/{installKey}/transcriptions", api.handleInstallTranscription)
+
+	mux.HandleFunc("POST /v1/charges/checkout", api.handleCheckout)
+	mux.HandleFunc("POST /v1/charges/callbacks/{provider}", api.handleChargeCallback)
+
+	mux.HandleFunc("GET /v1/studio/tiers", api.handleStudioTiers)
+	mux.HandleFunc("GET /v1/studio/settings", api.handleStudioSettingsGet)
+	mux.HandleFunc("PUT /v1/studio/settings", api.handleStudioSettingsPut)
+	mux.HandleFunc("POST /v1/studio/refunds", api.handleStudioRefund)
+
 	return mux
 }
 
