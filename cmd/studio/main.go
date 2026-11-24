@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/754studio/consultant-v2/internal/httpapi"
+	"github.com/754studio/consultant-v2/internal/workspace"
 )
 
 func main() {
@@ -17,7 +18,13 @@ func main() {
 	slog.SetDefault(logger)
 
 	addr := envOr("HTTP_ADDR", ":8080")
-	mux := httpapi.NewMux()
+	api := &httpapi.API{
+		Workspace: &workspace.Service{Repo: workspace.NewMemoryRepository()},
+	}
+	if u := os.Getenv("DATABASE_URL"); u != "" {
+		slog.Info("DATABASE_URL set; SQL repository not wired yet — using memory for auth until AIC SQL repo lands")
+	}
+	mux := httpapi.NewMux(api)
 	srv := &http.Server{
 		Addr:              addr,
 		Handler:           mux,
