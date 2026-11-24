@@ -36,6 +36,8 @@ func NewMux(api *API) *http.ServeMux {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", handleHealthz)
+	mux.HandleFunc("GET /openapi.yaml", handleOpenAPI)
+	mux.HandleFunc("GET /docs", handleSwaggerUI)
 
 	if api.Workspace != nil {
 		mux.HandleFunc("POST /v1/auth/register", api.handleRegister)

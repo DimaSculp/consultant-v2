@@ -1,0 +1,796 @@
+openapi: 3.0.3
+info:
+  title: 754Studio API
+  version: 1.0.0
+  description: |
+    HTTP API бэкенда 754Studio — AI-консультант для сайтов и магазинов СНГ.
+
+    **Аудитории вызовов**
+    - Кабинет владельца (Bearer-токен после register/login)
+    - Публичный виджет на сайте клиента (`install_key` в пути)
+    - Платёжные/бот-вебхуки (без Bearer)
+    - Studio-admin (Bearer + флаг `is_studio_admin`)
+
+    Базовый URL локально: `http://localhost:8080`
+  contact:
+    name: 754Studio
+servers:
+  - url: http://localhost:8080
+    description: Local Docker / go run
+  - url: "{baseUrl}"
+    description: Test / production
+    variables:
+      baseUrl:
+        default: https://studio.example.com
+
+tags:
+  - name: Health
+  - name: Auth
+    description: Регистрация и сессии владельца workspace
+  - name: Cabinet
+    description: Сайты, база знаний, привязка уведомлений (Bearer)
+  - name: Install
+    description: Публичный API виджета по install_key
+  - name: Billing
+    description: Checkout и callbacks ЮKassa / Т-Банк
+  - name: Notify
+    description: Link-code и webhook MAX
+  - name: Studio
+    description: Операции platform-admin
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      description: Токен из `/v1/auth/register` или `/v1/auth/login`. Заголовок `Authorization: Bearer <token>`.
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          example: unauthorized
+
+    HealthResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          example: ok
+        product:
+          type: string
+          example: 754Studio
+
+    AuthSuccess:
+      type: object
+      properties:
+        token:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+        member_id:
+          type: string
+          format: uuid
+        workspace_id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+
+    MeResponse:
+      type: object
+      properties:
+        member_id:
+          type: string
+          format: uuid
+        workspace_id:
+          type: string
+          format: uuid
+        email:
+          type: string
+        role:
+          type: string
+          example: owner
+
+    CreateSiteRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          description: Внутреннее имя сайта
+          example: Магазин на главной
+        title:
+          type: string
+          description: Заголовок виджета для посетителя
+          example: Консультант
+
+    CreateSiteResponse:
+      type: object
+      properties:
+        site_id:
+          type: string
+          format: uuid
+        install_key:
+          type: string
+          description: Публичный ключ виджета (ik_…)
+          example: ik_550e8400-e29b-41d4-a716-446655440000
+        title:
+          type: string
+
+    IngestTextRequest:
+      type: object
+      required: [content]
+      properties:
+        title:
+          type: string
+          example: FAQ доставка
+        content:
+          type: string
+          description: Текст для индексации (чанки + эмбеддинги в worker)
+          example: Доставка по РФ 3–5 дней. Самовывоз бесплатно.
+
+    IngestTextResponse:
+      type: object
+      properties:
+        document_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          description: Обычно `pending` до обработки worker
+          example: pending
+
+    InstallConfig:
+      type: object
+      properties:
+        title:
+          type: string
+        site_id:
+          type: string
+          format: uuid
+
+    TurnRequest:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
+          example: Сколько стоит доставка?
+        thread_id:
+          type: string
+          format: uuid
+          description: Если пусто — сервер создаст новый
+
+    TurnResponse:
+      type: object
+      properties:
+        thread_id:
+          type: string
+          format: uuid
+        content:
+          type: string
+          description: Ответ консультанта на русском
+        offer_lead:
+          type: boolean
+          description: Виджету стоит показать форму заявки
+        model:
+          type: string
+
+    InquiryRequest:
+      type: object
+      properties:
+        name:
+          type: string
+        phone:
+          type: string
+          example: "+79991234567"
+        email:
+          type: string
+          format: email
+        thread_id:
+          type: string
+          format: uuid
+      description: Нужен phone или email
+
+    InquiryResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          example: new
+
+    CheckoutRequest:
+      type: object
+      required: [workspace_id, tier_code, provider]
+      properties:
+        workspace_id:
+          type: string
+          format: uuid
+        tier_code:
+          type: string
+          enum: [start, business, studio]
+        provider:
+          type: string
+          enum: [kassa, tbank]
+
+    CheckoutResponse:
+      type: object
+      properties:
+        charge_id:
+          type: string
+          format: uuid
+        pay_url:
+          type: string
+          format: uri
+        provider_ref:
+          type: string
+        status:
+          type: string
+          example: pending
+
+    CallbackRequest:
+      type: object
+      required: [provider_ref]
+      properties:
+        provider_ref:
+          type: string
+        success:
+          type: boolean
+          default: false
+
+    LinkCodeRequest:
+      type: object
+      properties:
+        channel:
+          type: string
+          enum: [max, telegram]
+          default: max
+
+    LinkCodeResponse:
+      type: object
+      properties:
+        code:
+          type: string
+          example: A1B2C3D4
+        channel:
+          type: string
+        expires_in_sec:
+          type: integer
+          example: 1800
+
+    Tier:
+      type: object
+      properties:
+        Code:
+          type: string
+        PriceRub:
+          type: integer
+        MonthlyReplies:
+          type: integer
+        SitesLimit:
+          type: integer
+        VoiceMinutes:
+          type: integer
+
+  parameters:
+    InstallKey:
+      name: installKey
+      in: path
+      required: true
+      schema:
+        type: string
+      description: Публичный ключ вида `ik_…`
+    Origin:
+      name: Origin
+      in: header
+      required: false
+      schema:
+        type: string
+      description: Обязателен, если у install задан allow-list доменов
+
+paths:
+  /healthz:
+    get:
+      tags: [Health]
+      summary: Liveness
+      operationId: healthz
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+
+  /v1/auth/register:
+    post:
+      tags: [Auth]
+      summary: Регистрация владельца + workspace + trial
+      operationId: authRegister
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                  minLength: 8
+                name:
+                  type: string
+                locale:
+                  type: string
+                  default: ru
+      responses:
+        "201":
+          description: Созданы member, workspace, trial entitlement, сессия
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthSuccess"
+        "409":
+          description: Email уже занят
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /v1/auth/login:
+    post:
+      tags: [Auth]
+      summary: Вход
+      operationId: authLogin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                password:
+                  type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthSuccess"
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /v1/auth/logout:
+    post:
+      tags: [Auth]
+      summary: Выход (инвалидация сессии)
+      security: [{ BearerAuth: [] }]
+      operationId: authLogout
+      responses:
+        "204":
+          description: Сессия удалена
+
+  /v1/auth/me:
+    get:
+      tags: [Auth]
+      summary: Текущий member
+      security: [{ BearerAuth: [] }]
+      operationId: authMe
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MeResponse"
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /v1/auth/password/forgot:
+    post:
+      tags: [Auth]
+      summary: Запрос сброса пароля
+      description: В dev в ответе может прийти `reset_token`. В проде токен уйдёт на email.
+      operationId: authPasswordForgot
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                email:
+                  type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  reset_token:
+                    type: string
+
+  /v1/auth/password/reset:
+    post:
+      tags: [Auth]
+      summary: Подтверждение сброса пароля
+      operationId: authPasswordReset
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, new_password]
+              properties:
+                token:
+                  type: string
+                new_password:
+                  type: string
+                  minLength: 8
+      responses:
+        "204":
+          description: Пароль обновлён
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /v1/sites:
+    post:
+      tags: [Cabinet]
+      summary: Создать сайт + install_key + персону
+      security: [{ BearerAuth: [] }]
+      operationId: createSite
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateSiteRequest"
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreateSiteResponse"
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /v1/sites/{siteID}/library/text:
+    post:
+      tags: [Cabinet]
+      summary: Загрузить текст в базу знаний (async index)
+      security: [{ BearerAuth: [] }]
+      operationId: ingestLibraryText
+      parameters:
+        - name: siteID
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/IngestTextRequest"
+      responses:
+        "202":
+          description: Документ создан, индексация в очереди Redis
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IngestTextResponse"
+
+  /v1/notify/link-codes:
+    post:
+      tags: [Notify, Cabinet]
+      summary: Сгенерировать код привязки MAX/Telegram
+      security: [{ BearerAuth: [] }]
+      operationId: createLinkCode
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LinkCodeRequest"
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LinkCodeResponse"
+
+  /v1/notify/max/webhook:
+    post:
+      tags: [Notify]
+      summary: Webhook бота MAX (`/start CODE`)
+      operationId: maxWebhook
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                update_type:
+                  type: string
+                message:
+                  type: object
+                  properties:
+                    text:
+                      type: string
+                      example: "/start A1B2C3D4"
+                    chat_id:
+                      oneOf:
+                        - type: string
+                        - type: number
+      responses:
+        "200":
+          description: ok / ignored
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /v1/installs/{installKey}/config:
+    get:
+      tags: [Install]
+      summary: Конфиг виджета
+      operationId: installConfig
+      parameters:
+        - $ref: "#/components/parameters/InstallKey"
+        - $ref: "#/components/parameters/Origin"
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InstallConfig"
+        "403":
+          description: Origin не в allow-list
+        "404":
+          description: Неизвестный ключ
+
+  /v1/installs/{installKey}/turns:
+    post:
+      tags: [Install]
+      summary: Реплика посетителя → ответ LLM (RU)
+      operationId: installTurn
+      parameters:
+        - $ref: "#/components/parameters/InstallKey"
+        - $ref: "#/components/parameters/Origin"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TurnRequest"
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TurnResponse"
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /v1/installs/{installKey}/inquiries:
+    post:
+      tags: [Install]
+      summary: Заявка (лид) с виджета
+      operationId: installInquiry
+      parameters:
+        - $ref: "#/components/parameters/InstallKey"
+        - $ref: "#/components/parameters/Origin"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InquiryRequest"
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InquiryResponse"
+
+  /v1/installs/{installKey}/transcriptions:
+    post:
+      tags: [Install]
+      summary: STT-заглушка (пока возвращает пустой text)
+      operationId: installTranscription
+      parameters:
+        - $ref: "#/components/parameters/InstallKey"
+        - $ref: "#/components/parameters/Origin"
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  text:
+                    type: string
+                    example: ""
+
+  /v1/charges/checkout:
+    post:
+      tags: [Billing]
+      summary: Создать платёж у провайдера
+      description: |
+        Без ключей `YOOKASSA_*` / `TBANK_*` → **503** `billing unavailable…`.
+        Не возвращает фейковый pay_url.
+      operationId: chargesCheckout
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CheckoutRequest"
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CheckoutResponse"
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /v1/charges/callbacks/{provider}:
+    post:
+      tags: [Billing]
+      summary: Callback оплаты (упрощённый JSON)
+      operationId: chargesCallback
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [kassa, tbank]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CallbackRequest"
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  charge_id:
+                    type: string
+                  status:
+                    type: string
+                  tier:
+                    type: string
+
+  /v1/studio/tiers:
+    get:
+      tags: [Studio]
+      summary: Список тарифов (studio admin)
+      security: [{ BearerAuth: [] }]
+      operationId: studioTiers
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tiers:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Tier"
+        "401":
+          description: Нет is_studio_admin
+
+  /v1/studio/settings:
+    get:
+      tags: [Studio]
+      summary: Получить studio settings
+      security: [{ BearerAuth: [] }]
+      operationId: studioSettingsGet
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  settings:
+                    type: object
+                    additionalProperties:
+                      type: string
+    put:
+      tags: [Studio]
+      summary: Обновить studio settings
+      security: [{ BearerAuth: [] }]
+      operationId: studioSettingsPut
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                settings:
+                  type: object
+                  additionalProperties:
+                    type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  settings:
+                    type: object
+                    additionalProperties:
+                      type: string
+
+  /v1/studio/refunds:
+    post:
+      tags: [Studio]
+      summary: Refund через API провайдера
+      security: [{ BearerAuth: [] }]
+      operationId: studioRefund
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [charge_id]
+              properties:
+                charge_id:
+                  type: string
+                  format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  charge_id:
+                    type: string
+                  status:
+                    type: string
+                    example: refunded

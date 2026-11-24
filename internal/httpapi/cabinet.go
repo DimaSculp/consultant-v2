@@ -33,7 +33,7 @@ func (a *API) handleCreateSite(w http.ResponseWriter, r *http.Request) {
 		req.Name = "Site"
 	}
 	if req.Title == "" {
-		req.Title = "754Studio"
+		req.Title = "Консультант"
 	}
 	siteID, err := install.CreateSite(r.Context(), a.DB, member.WorkspaceID, req.Name)
 	if err != nil {

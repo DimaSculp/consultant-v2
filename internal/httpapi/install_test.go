@@ -23,7 +23,7 @@ func TestInstallOriginAndTurn(t *testing.T) {
 	inq := &inquiry.Service{Notifier: &notify.Service{Channels: []notify.Channel{email}}}
 	api := &API{
 		Installs: NewInstallStore(),
-		Dialogue: &dialogue.Service{Library: lib, LLM: llm.FakeChat{Reply: "Price is 1000."}, Allowance: &allowance.Service{}},
+		Dialogue: &dialogue.Service{Library: lib, LLM: llm.FakeChat{Reply: "Стоимость 1000 рублей."}, Allowance: &allowance.Service{}},
 		Inquiry:  inq,
 	}
 	api.Installs.Put(InstallRecord{Key: "ik1", WorkspaceID: "ws", SiteID: "site", AllowedOrigin: []string{"https://client.test"}, Title: "Bot"})

@@ -50,8 +50,9 @@ type Service struct {
 func (s *Service) Reply(ctx context.Context, thread Thread, persona Persona, history []Turn, userText string) (Reply, error) {
 	userText = strings.TrimSpace(userText)
 	if userText == "" {
-		return Reply{}, fmt.Errorf("empty message")
+		return Reply{}, fmt.Errorf("пустое сообщение")
 	}
+	persona = withDefaults(persona)
 	if s.Allowance != nil && !s.Allowance.CanReply(thread.WorkspaceID) {
 		text := "Спасибо за интерес! Оставьте, пожалуйста, контакт — менеджер свяжется и всё подберёт."
 		return Reply{Content: text, OfferLead: true}, nil
@@ -82,11 +83,12 @@ func (s *Service) Reply(ctx context.Context, thread Thread, persona Persona, his
 }
 
 func (s *Service) buildMessages(persona Persona, history []Turn, userText, contextBlock string) []llm.ChatMessage {
+	persona = withDefaults(persona)
 	guard := s.Guardrail
-	if guard == "" {
-		guard = "Answer ONLY from the provided knowledge context. If missing, say you will ask a manager and offer a contact."
+	if strings.TrimSpace(guard) == "" {
+		guard = DefaultGuardrail
 	}
-	system := strings.TrimSpace(persona.SystemPrompt + "\n\n" + guard + "\n\nContext:\n" + contextBlock)
+	system := strings.TrimSpace(persona.SystemPrompt + "\n\n" + guard + "\n\nБаза знаний:\n" + contextBlock)
 	msgs := []llm.ChatMessage{{Role: "system", Content: system}}
 	start := 0
 	if len(history) > 12 {
@@ -113,7 +115,12 @@ func shouldOfferLead(persona Persona, history []Turn, userText string) bool {
 		return true
 	}
 	low := strings.ToLower(userText)
-	for _, k := range []string{"цен", "стоим", "скольк", "price", "cost", "book"} {
+	for _, k := range []string{
+		"цен", "стоим", "скольк", "прайс", "руб",
+		"заказ", "купит", "оплат", "доставк", "налич",
+		"запис", "хочу", "нужно", "можно ли",
+		"price", "cost", "buy", "order",
+	} {
 		if strings.Contains(low, k) {
 			return true
 		}

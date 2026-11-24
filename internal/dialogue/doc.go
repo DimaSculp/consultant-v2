@@ -1,2 +1,2 @@
-// Package dialogue owns threads, turns, prompt assembly, and quota-aware replies.
+// Package dialogue owns threads, turns, Russian prompt assembly, and quota-aware replies.
 package dialogue

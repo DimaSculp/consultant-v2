@@ -24,7 +24,7 @@ func (LogChannel) Send(_ context.Context, workspaceID string, msg string) error 
 }
 
 func FormatInquiryMessage(in inquiry.Inquiry) string {
-	return fmt.Sprintf("New inquiry: %s / %s / %s (site %s)", in.Name, in.Phone, in.Email, in.SiteID)
+	return fmt.Sprintf("Новая заявка: %s / %s / %s (сайт %s)", in.Name, in.Phone, in.Email, in.SiteID)
 }
 
 type TelegramChannel struct {
@@ -120,7 +120,7 @@ func (e *EmailChannel) Send(_ context.Context, _ string, msg string) error {
 	if e.Username != "" {
 		auth = smtp.PlainAuth("", e.Username, e.Password, e.Host)
 	}
-	subject := "Subject: 754Studio inquiry\r\n\r\n"
+	subject := "Subject: 754Studio — новая заявка\r\n\r\n"
 	return smtp.SendMail(addr, auth, e.From, []string{e.To}, []byte(subject+msg))
 }
 

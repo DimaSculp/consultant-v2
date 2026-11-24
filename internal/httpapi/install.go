@@ -87,7 +87,7 @@ func (a *API) handleInstallTurn(w http.ResponseWriter, r *http.Request) {
 	}
 	reply, err := a.Dialogue.Reply(r.Context(), dialogue.Thread{
 		ID: threadID, WorkspaceID: rec.WorkspaceID, SiteID: rec.SiteID,
-	}, dialogue.Persona{TargetAction: "inquiry"}, nil, req.Message)
+	}, dialogue.DefaultPersona(), nil, req.Message)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

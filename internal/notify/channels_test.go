@@ -10,7 +10,7 @@ func TestFormatInquiryMessage(t *testing.T) {
 	msg := FormatInquiryMessage(inquiry.Inquiry{
 		Name: "Ann", Phone: "+7000", Email: "a@b.c", SiteID: "site-1",
 	})
-	if msg != "New inquiry: Ann / +7000 / a@b.c (site site-1)" {
+	if msg != "Новая заявка: Ann / +7000 / a@b.c (сайт site-1)" {
 		t.Fatalf("msg=%q", msg)
 	}
 }

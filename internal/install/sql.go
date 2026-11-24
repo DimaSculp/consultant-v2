@@ -44,7 +44,7 @@ func (s *SQLStore) Get(ctx context.Context, key string) (Record, error) {
 	var rec Record
 	var origins []byte
 	err := s.DB.QueryRowContext(ctx, `
-		SELECT k.public_key, k.workspace_id::text, k.site_id::text, COALESCE(c.title, 'Assistant'), COALESCE(c.allowed_origins, '[]'::jsonb)
+		SELECT k.public_key, k.workspace_id::text, k.site_id::text, COALESCE(c.title, 'Консультант'), COALESCE(c.allowed_origins, '[]'::jsonb)
 		FROM install_keys k
 		LEFT JOIN install_configs c ON c.site_id = k.site_id
 		WHERE k.public_key = $1 AND k.status = 'active'`, key,
@@ -59,7 +59,7 @@ func (s *SQLStore) Get(ctx context.Context, key string) (Record, error) {
 func (s *SQLStore) EnsureDemoInstall(ctx context.Context, workspaceID, siteID, key string) error {
 	return s.Put(ctx, Record{
 		Key: key, WorkspaceID: workspaceID, SiteID: siteID,
-		Title: "754Studio", AllowedOrigin: nil,
+		Title: "Консультант", AllowedOrigin: nil,
 	})
 }
 
@@ -71,15 +71,23 @@ func CreateSite(ctx context.Context, db *sql.DB, workspaceID, name string) (site
 		return "", fmt.Errorf("create site: %w", err)
 	}
 	_, _ = db.ExecContext(ctx, `
-		INSERT INTO site_personas (workspace_id, site_id, system_prompt, target_action)
-		VALUES ($1::uuid, $2::uuid, 'You are a helpful site consultant.', 'inquiry')
-		ON CONFLICT (site_id) DO NOTHING`, workspaceID, siteID)
+		INSERT INTO site_personas (workspace_id, site_id, system_prompt, target_action, tone)
+		VALUES ($1::uuid, $2::uuid, $3, 'inquiry', 'friendly')
+		ON CONFLICT (site_id) DO NOTHING`, workspaceID, siteID, defaultSiteSystemPrompt)
 	return siteID, nil
 }
 
+// defaultSiteSystemPrompt совпадает по смыслу с dialogue.DefaultSystemPrompt.
+const defaultSiteSystemPrompt = `Ты — вежливый онлайн-консультант магазина или сайта на русском языке.
+Отвечай кратко, по делу и только на русском.
+Не выдумывай факты: опирайся на переданную базу знаний.
+Если данных недостаточно — честно скажи об этом и предложи оставить контакты, чтобы менеджер связался.
+Не говори, что ты искусственный интеллект, если тебя об этом прямо не спросили.
+Тон: дружелюбный, уверенный, без канцелярита.`
+
 func nullTitle(t string) string {
 	if t == "" {
-		return "Assistant"
+		return "Консультант"
 	}
 	return t
 }

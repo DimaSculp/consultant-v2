@@ -12,7 +12,9 @@ cp .env.example .env
 # edit .env — at least LLM_API_KEY + LLM_BASE_URL for live chat
 docker compose up --build -d
 curl -s http://localhost:8080/healthz
+# Swagger UI: http://localhost:8080/docs
 ```
+
 
 Without `LLM_API_KEY` the stack still starts; chat uses a fake model and embeddings use a hash embedder.
 

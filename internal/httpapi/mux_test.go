@@ -24,3 +24,19 @@ func TestHealthz(t *testing.T) {
 		t.Fatalf("body = %q, want product 754Studio", body)
 	}
 }
+
+func TestOpenAPIAndDocs(t *testing.T) {
+	mux := NewMux(nil)
+	for _, path := range []string{"/openapi.yaml", "/docs"} {
+		rr := httptest.NewRecorder()
+		mux.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, path, nil))
+		if rr.Code != http.StatusOK {
+			t.Fatalf("%s status=%d", path, rr.Code)
+		}
+	}
+	rr := httptest.NewRecorder()
+	mux.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/openapi.yaml", nil))
+	if !strings.Contains(rr.Body.String(), "openapi:") {
+		t.Fatalf("openapi body missing openapi key")
+	}
+}

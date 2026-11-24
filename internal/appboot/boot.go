@@ -51,7 +51,7 @@ func Open(ctx context.Context, cfg config.Config) (*App, error) {
 	}
 
 	var embedder library.Embedder = library.HashEmbedder{}
-	var chat dialogue.ChatLLM = llm.FakeChat{Reply: "I can help based on the knowledge library."}
+	var chat dialogue.ChatLLM = llm.FakeChat{Reply: "Могу помочь по материалам из базы знаний."}
 	if cfg.LLMEnabled() {
 		client := &llm.Client{
 			BaseURL: cfg.LLMBaseURL, APIKey: cfg.LLMAPIKey,

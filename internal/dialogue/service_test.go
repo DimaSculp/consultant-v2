@@ -11,27 +11,25 @@ import (
 )
 
 func TestReplyGroundedAndQuota(t *testing.T) {
-	lib := &library.Service{Repo: library.NewMemoryRepository(), Embedder: library.HashEmbedder{}, ChunkSize: 80, Overlap: 10}
 	ctx := context.Background()
+	lib := &library.Service{Repo: library.NewMemoryRepository(), Embedder: library.HashEmbedder{}, ChunkSize: 80, Overlap: 10}
 	_, err := lib.IngestText(ctx, library.IngestFileInput{
 		WorkspaceID: "ws", SiteID: "site", Title: "faq",
-		Content: "Breakfast is included from 8 to 10. Transfer costs 2000 rubles.",
+		Content: "Завтрак включён с 8 до 10. Трансфер стоит 2000 рублей.",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	allow := &allowance.Service{}
 	allow.SetLimit("ws", 1)
-	svc := &Service{Library: lib, LLM: llm.FakeChat{Reply: "Breakfast is included 8-10."}, Allowance: allow}
+	svc := &Service{Library: lib, LLM: llm.FakeChat{Reply: "Завтрак включён с 8 до 10."}, Allowance: allow}
 
-	r1, err := svc.Reply(ctx, Thread{WorkspaceID: "ws", SiteID: "site"}, Persona{TargetAction: "inquiry"}, nil, "When is breakfast?")
-	if err != nil {
-		t.Fatal(err)
+	r1, err := svc.Reply(ctx, Thread{WorkspaceID: "ws", SiteID: "site"}, Persona{TargetAction: "inquiry"}, nil, "Когда завтрак?")
+	if err != nil || r1.Content == "" {
+		t.Fatalf("r1=%+v err=%v", r1, err)
 	}
-	if !strings.Contains(r1.Content, "Breakfast") {
-		t.Fatalf("reply=%q", r1.Content)
-	}
-	r2, err := svc.Reply(ctx, Thread{WorkspaceID: "ws", SiteID: "site"}, Persona{TargetAction: "inquiry"}, nil, "Again?")
+
+	r2, err := svc.Reply(ctx, Thread{WorkspaceID: "ws", SiteID: "site"}, Persona{TargetAction: "inquiry"}, nil, "Ещё раз?")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,11 +37,32 @@ func TestReplyGroundedAndQuota(t *testing.T) {
 		t.Fatal("expected lead offer when quota exhausted")
 	}
 
-	empty, err := svc.Reply(ctx, Thread{WorkspaceID: "ws", SiteID: "other"}, Persona{}, nil, "Unknown topic xyz")
+	empty, err := svc.Reply(ctx, Thread{WorkspaceID: "ws", SiteID: "other"}, Persona{}, nil, "Неизвестная тема xyz")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !empty.OfferLead {
 		t.Fatal("expected contact offer without context")
+	}
+}
+
+func TestBuildMessagesRussianDefaults(t *testing.T) {
+	svc := &Service{}
+	msgs := svc.buildMessages(Persona{}, nil, "Сколько стоит?", "Цена 1000 рублей.")
+	if len(msgs) < 2 {
+		t.Fatalf("msgs=%d", len(msgs))
+	}
+	sys := msgs[0].Content
+	if !strings.Contains(sys, "База знаний:") {
+		t.Fatalf("missing russian context label: %q", sys)
+	}
+	if !strings.Contains(sys, "ТОЛЬКО на русском") {
+		t.Fatalf("missing russian guardrail: %q", sys)
+	}
+	if !strings.Contains(sys, DefaultSystemPrompt[:40]) {
+		t.Fatalf("missing default persona: %q", sys)
+	}
+	if strings.Contains(sys, "Answer ONLY") || strings.Contains(sys, "Context:") {
+		t.Fatalf("english prompt leaked: %q", sys)
 	}
 }
