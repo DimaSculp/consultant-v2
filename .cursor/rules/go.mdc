@@ -1,0 +1,14 @@
+---
+description: Go practices for 754Studio
+globs: "**/*.go"
+alwaysApply: false
+---
+
+# Go
+
+- Run `gofmt` before handoff. Minimum bar: `go test ./...` and `go vet ./...`.
+- Put `context.Context` first on anything that waits on the network or DB.
+- Wrap errors with `%w`. Do not swallow `err`.
+- Log with `log/slog`. No `fmt.Println` on the request path.
+- Config from env. Secrets never hard-coded.
+- Prefer `httptest` for HTTP clients and handlers in unit tests.

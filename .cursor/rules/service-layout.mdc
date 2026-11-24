@@ -1,0 +1,27 @@
+---
+description: Where to put 754Studio code. No hexagonal layers.
+alwaysApply: true
+---
+
+# Layout
+
+Plain Go module. No `domain` / `application` / `ports` / `adapters` packages.
+
+```text
+cmd/studio
+internal/httpapi
+internal/workspace
+internal/library
+internal/dialogue
+internal/inquiry
+internal/allowance
+internal/billing
+internal/notify
+internal/llm
+internal/store
+```
+
+- Wire dependencies in `cmd/studio/main.go`.
+- Keep network I/O inside the package that owns it (`llm`, `billing`, `notify`, `store`).
+- Public install routes live under `/v1/installs/...`, not old `/widget/...` paths.
+- Do not copy Laravel package names, table names, or brand strings from the previous product.

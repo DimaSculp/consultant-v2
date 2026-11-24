@@ -1,0 +1,12 @@
+---
+description: Branches and commits for 754Studio ConsultantV2
+alwaysApply: true
+---
+
+# Git
+
+- One GitHub Issue `AIC-<number>` → branch `feature/AIC-<number>-short-slug` → one pull request.
+- Commit message in English, short, why the change exists.
+- Never commit `.env`, tokens, credentials, or private legal text.
+- No CHANGELOG or git tags until a release process exists.
+- `git commit`, `push`, and PR creation only when the user asks.

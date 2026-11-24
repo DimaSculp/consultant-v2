@@ -29,7 +29,9 @@ credentials.json
 .DS_Store
 Thumbs.db
 
-# Local tooling
-.cursor/
+# Local tooling (keep shared agent rules)
+.cursor/*
+!.cursor/rules/
+!.cursor/rules/**
 tmp/
 *.log
