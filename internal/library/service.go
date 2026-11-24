@@ -9,10 +9,15 @@ import (
 	"time"
 )
 
+type Enqueuer interface {
+	EnqueueIndexDocument(ctx context.Context, documentID string) error
+}
+
 type Service struct {
 	Repo      Repository
 	Embedder  Embedder
 	HTTP      *http.Client
+	Queue     Enqueuer
 	ChunkSize int
 	Overlap   int
 }
@@ -41,45 +46,93 @@ func (s *Service) IngestText(ctx context.Context, in IngestFileInput) (Document,
 		Kind:        "text",
 		Title:       fallback(in.Title, "document"),
 		Status:      "pending",
+		BodyText:    in.Content,
 	})
 	if err != nil {
 		return Document{}, err
 	}
-	if err := s.indexDocument(ctx, doc, in.Content); err != nil {
-		_ = s.Repo.UpdateDocumentStatus(ctx, doc.ID, "error", err.Error())
+	if s.Queue != nil {
+		if err := s.Queue.EnqueueIndexDocument(ctx, doc.ID); err != nil {
+			_ = s.Repo.UpdateDocumentStatus(ctx, doc.ID, "error", err.Error())
+			return doc, fmt.Errorf("enqueue index: %w", err)
+		}
+		return doc, nil
+	}
+	if err := s.IndexDocument(ctx, doc.ID); err != nil {
 		return doc, err
 	}
-	_ = s.Repo.UpdateDocumentStatus(ctx, doc.ID, "ready", "")
 	doc.Status = "ready"
 	return doc, nil
 }
 
 func (s *Service) IngestURL(ctx context.Context, workspaceID, siteID, rawURL string) (Document, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	doc, err := s.Repo.CreateDocument(ctx, Document{
+		WorkspaceID: workspaceID,
+		SiteID:      siteID,
+		Kind:        "url",
+		Title:       rawURL,
+		SourceURI:   rawURL,
+		Status:      "pending",
+	})
 	if err != nil {
 		return Document{}, err
+	}
+	if s.Queue != nil {
+		if err := s.Queue.EnqueueIndexDocument(ctx, doc.ID); err != nil {
+			_ = s.Repo.UpdateDocumentStatus(ctx, doc.ID, "error", err.Error())
+			return doc, err
+		}
+		return doc, nil
+	}
+	if err := s.IndexDocument(ctx, doc.ID); err != nil {
+		return doc, err
+	}
+	doc.Status = "ready"
+	return doc, nil
+}
+
+// IndexDocument loads a pending document and writes passages (used by worker).
+func (s *Service) IndexDocument(ctx context.Context, documentID string) error {
+	doc, err := s.Repo.GetDocument(ctx, documentID)
+	if err != nil {
+		return err
+	}
+	content := doc.BodyText
+	if content == "" && doc.SourceURI != "" {
+		content, err = s.fetchURL(ctx, doc.SourceURI)
+		if err != nil {
+			_ = s.Repo.UpdateDocumentStatus(ctx, doc.ID, "error", err.Error())
+			return err
+		}
+	}
+	if err := s.indexContent(ctx, doc, content); err != nil {
+		_ = s.Repo.UpdateDocumentStatus(ctx, doc.ID, "error", err.Error())
+		return err
+	}
+	return s.Repo.UpdateDocumentStatus(ctx, doc.ID, "ready", "")
+}
+
+func (s *Service) fetchURL(ctx context.Context, rawURL string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return "", err
 	}
 	resp, err := s.client().Do(req)
 	if err != nil {
-		return Document{}, fmt.Errorf("fetch url: %w", err)
+		return "", fmt.Errorf("fetch url: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
-		return Document{}, fmt.Errorf("fetch url status %d", resp.StatusCode)
+		return "", fmt.Errorf("fetch url status %d", resp.StatusCode)
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	if err != nil {
-		return Document{}, err
+		return "", err
 	}
-	return s.IngestText(ctx, IngestFileInput{
-		WorkspaceID: workspaceID,
-		SiteID:      siteID,
-		Title:       rawURL,
-		Content:     string(b),
-	})
+	return string(b), nil
 }
 
-func (s *Service) indexDocument(ctx context.Context, doc Document, content string) error {
+func (s *Service) indexContent(ctx context.Context, doc Document, content string) error {
 	chunks := ChunkText(content, s.ChunkSize, s.Overlap)
 	if len(chunks) == 0 {
 		return fmt.Errorf("no chunks")

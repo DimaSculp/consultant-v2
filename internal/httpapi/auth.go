@@ -129,6 +129,9 @@ func (a *API) handlePasswordReset(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) memberFromRequest(r *http.Request) (workspace.Member, error) {
+	if a.Workspace == nil {
+		return workspace.Member{}, workspace.ErrUnauthorized
+	}
 	return a.Workspace.Authenticate(r.Context(), bearerToken(r))
 }
 

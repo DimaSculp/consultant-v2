@@ -55,6 +55,9 @@ func TestMigrationsAvoidOldTableNames(t *testing.T) {
 				t.Fatalf("%s mentions banned table %q", version, banned)
 			}
 		}
+		if version != "0001_init.sql" {
+			continue
+		}
 		required := []string{
 			"workspaces", "members", "sites", "library_documents", "library_passages",
 			"threads", "turns", "inquiries", "tiers", "entitlements", "charges",

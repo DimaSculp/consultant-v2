@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 )
 
 type checkoutRequest struct {
@@ -23,7 +24,11 @@ func (a *API) handleCheckout(w http.ResponseWriter, r *http.Request) {
 	}
 	ch, url, err := a.Billing.Checkout(r.Context(), req.WorkspaceID, req.TierCode, req.Provider)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		status := http.StatusBadRequest
+		if strings.Contains(err.Error(), "billing unavailable") {
+			status = http.StatusServiceUnavailable
+		}
+		writeError(w, status, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{

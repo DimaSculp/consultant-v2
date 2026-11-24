@@ -14,6 +14,7 @@ type Document struct {
 	SourceURI   string
 	Status      string
 	ErrorText   string
+	BodyText    string
 	CreatedAt   time.Time
 }
 
@@ -33,6 +34,7 @@ type Embedder interface {
 
 type Repository interface {
 	CreateDocument(ctx context.Context, d Document) (Document, error)
+	GetDocument(ctx context.Context, id string) (Document, error)
 	UpdateDocumentStatus(ctx context.Context, id, status, errText string) error
 	ListDocuments(ctx context.Context, workspaceID, siteID string) ([]Document, error)
 	ReplacePassages(ctx context.Context, documentID string, passages []Passage) error

@@ -2,7 +2,6 @@ package notify
 
 import (
 	"context"
-	"fmt"
 	"sync"
 
 	"github.com/754studio/consultant-v2/internal/inquiry"
@@ -33,7 +32,7 @@ type Service struct {
 }
 
 func (s *Service) NotifyInquiry(ctx context.Context, in inquiry.Inquiry) error {
-	msg := fmt.Sprintf("New inquiry: %s / %s / %s (site %s)", in.Name, in.Phone, in.Email, in.SiteID)
+	msg := FormatInquiryMessage(in)
 	var first error
 	for _, ch := range s.Channels {
 		if err := ch.Send(ctx, in.WorkspaceID, msg); err != nil && first == nil {
