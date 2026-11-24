@@ -1,0 +1,180 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+	"sync"
+
+	"github.com/754studio/consultant-v2/internal/dialogue"
+	"github.com/754studio/consultant-v2/internal/inquiry"
+	"github.com/google/uuid"
+)
+
+type InstallRecord struct {
+	Key           string
+	WorkspaceID   string
+	SiteID        string
+	AllowedOrigin []string
+	Title         string
+}
+
+type InstallStore struct {
+	mu    sync.Mutex
+	byKey map[string]InstallRecord
+}
+
+func NewInstallStore() *InstallStore {
+	return &InstallStore{byKey: map[string]InstallRecord{}}
+}
+
+func (s *InstallStore) Put(rec InstallRecord) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.byKey[rec.Key] = rec
+}
+
+func (s *InstallStore) Get(key string) (InstallRecord, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok := s.byKey[key]
+	return rec, ok
+}
+
+type turnRequest struct {
+	Message  string `json:"message"`
+	ThreadID string `json:"thread_id"`
+}
+
+func (a *API) handleInstallConfig(w http.ResponseWriter, r *http.Request) {
+	rec, ok := a.lookupInstall(r)
+	if !ok {
+		writeError(w, http.StatusNotFound, "install not found")
+		return
+	}
+	if !a.originAllowed(r, rec) {
+		writeError(w, http.StatusForbidden, "origin not allowed")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"title":   rec.Title,
+		"site_id": rec.SiteID,
+	})
+}
+
+func (a *API) handleInstallTurn(w http.ResponseWriter, r *http.Request) {
+	rec, ok := a.lookupInstall(r)
+	if !ok {
+		writeError(w, http.StatusNotFound, "install not found")
+		return
+	}
+	if !a.originAllowed(r, rec) {
+		writeError(w, http.StatusForbidden, "origin not allowed")
+		return
+	}
+	if a.Dialogue == nil {
+		writeError(w, http.StatusServiceUnavailable, "dialogue unavailable")
+		return
+	}
+	var req turnRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	threadID := req.ThreadID
+	if threadID == "" {
+		threadID = uuid.NewString()
+	}
+	reply, err := a.Dialogue.Reply(r.Context(), dialogue.Thread{
+		ID: threadID, WorkspaceID: rec.WorkspaceID, SiteID: rec.SiteID,
+	}, dialogue.Persona{TargetAction: "inquiry"}, nil, req.Message)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"thread_id":  threadID,
+		"content":    reply.Content,
+		"offer_lead": reply.OfferLead,
+		"model":      reply.Model,
+	})
+}
+
+type inquiryRequest struct {
+	Name     string `json:"name"`
+	Phone    string `json:"phone"`
+	Email    string `json:"email"`
+	ThreadID string `json:"thread_id"`
+}
+
+func (a *API) handleInstallInquiry(w http.ResponseWriter, r *http.Request) {
+	rec, ok := a.lookupInstall(r)
+	if !ok {
+		writeError(w, http.StatusNotFound, "install not found")
+		return
+	}
+	if !a.originAllowed(r, rec) {
+		writeError(w, http.StatusForbidden, "origin not allowed")
+		return
+	}
+	if a.Inquiry == nil {
+		writeError(w, http.StatusServiceUnavailable, "inquiry unavailable")
+		return
+	}
+	var req inquiryRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	in, err := a.Inquiry.Create(r.Context(), inquiry.Inquiry{
+		WorkspaceID: rec.WorkspaceID,
+		SiteID:      rec.SiteID,
+		ThreadID:    req.ThreadID,
+		Name:        req.Name,
+		Phone:       req.Phone,
+		Email:       req.Email,
+	})
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"id": in.ID, "status": in.Status})
+}
+
+func (a *API) handleInstallTranscription(w http.ResponseWriter, r *http.Request) {
+	rec, ok := a.lookupInstall(r)
+	if !ok {
+		writeError(w, http.StatusNotFound, "install not found")
+		return
+	}
+	if !a.originAllowed(r, rec) {
+		writeError(w, http.StatusForbidden, "origin not allowed")
+		return
+	}
+	// STT provider wiring comes later; accept raw body and echo placeholder.
+	writeJSON(w, http.StatusOK, map[string]any{"text": ""})
+}
+
+func (a *API) lookupInstall(r *http.Request) (InstallRecord, bool) {
+	if a.Installs == nil {
+		return InstallRecord{}, false
+	}
+	key := r.PathValue("installKey")
+	return a.Installs.Get(key)
+}
+
+func (a *API) originAllowed(r *http.Request, rec InstallRecord) bool {
+	if len(rec.AllowedOrigin) == 0 {
+		return true
+	}
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return false
+	}
+	for _, o := range rec.AllowedOrigin {
+		if strings.EqualFold(o, origin) {
+			return true
+		}
+	}
+	return false
+}
