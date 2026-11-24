@@ -2,6 +2,7 @@ package library
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"sort"
 	"sync"
@@ -26,6 +27,16 @@ func (r *MemoryRepository) CreateDocument(_ context.Context, d Document) (Docume
 	d.ID = uuid.NewString()
 	d.CreatedAt = time.Now().UTC()
 	r.documents[d.ID] = d
+	return d, nil
+}
+
+func (r *MemoryRepository) GetDocument(_ context.Context, id string) (Document, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	d, ok := r.documents[id]
+	if !ok {
+		return Document{}, fmt.Errorf("document not found")
+	}
 	return d, nil
 }
 
@@ -116,15 +127,16 @@ func cosine(a, b []float32) float64 {
 	return dot / (math.Sqrt(na) * math.Sqrt(nb))
 }
 
-// HashEmbedder is a deterministic fake embedder for tests.
+// HashEmbedder is a deterministic fake embedder for tests and local docker without LLM.
+// Vectors are padded to 1536 dims to match library_passages.embedding.
 type HashEmbedder struct{}
 
 func (HashEmbedder) Embed(_ context.Context, inputs []string) ([][]float32, error) {
 	out := make([][]float32, len(inputs))
 	for i, s := range inputs {
-		v := make([]float32, 8)
+		v := make([]float32, 1536)
 		for _, r := range s {
-			v[int(r)%8] += 1
+			v[int(r)%1536] += 1
 		}
 		out[i] = v
 	}

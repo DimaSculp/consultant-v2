@@ -1,23 +1,32 @@
 package httpapi
 
 import (
+	"database/sql"
 	"encoding/json"
 	"net/http"
 
 	"github.com/754studio/consultant-v2/internal/billing"
 	"github.com/754studio/consultant-v2/internal/dialogue"
 	"github.com/754studio/consultant-v2/internal/inquiry"
+	"github.com/754studio/consultant-v2/internal/install"
+	"github.com/754studio/consultant-v2/internal/library"
+	"github.com/754studio/consultant-v2/internal/notify"
 	"github.com/754studio/consultant-v2/internal/workspace"
 )
 
 // API holds HTTP dependencies for 754Studio.
 type API struct {
-	Workspace *workspace.Service
-	Dialogue  *dialogue.Service
-	Inquiry   *inquiry.Service
-	Billing   *billing.Service
-	Installs  *InstallStore
-	Studio    *StudioSettings
+	Workspace  *workspace.Service
+	Dialogue   *dialogue.Service
+	Inquiry    *inquiry.Service
+	Billing    *billing.Service
+	Installs   *InstallStore
+	InstallSQL *install.SQLStore
+	Studio     *StudioSettings
+	Library    *library.Service
+	DB         *sql.DB
+	LinkCodes  *notify.LinkCodeStore
+	MaxToken   string
 }
 
 // NewMux wires HTTP routes for 754Studio.
@@ -36,6 +45,11 @@ func NewMux(api *API) *http.ServeMux {
 		mux.HandleFunc("POST /v1/auth/password/forgot", api.handlePasswordForgot)
 		mux.HandleFunc("POST /v1/auth/password/reset", api.handlePasswordReset)
 	}
+
+	mux.HandleFunc("POST /v1/sites", api.handleCreateSite)
+	mux.HandleFunc("POST /v1/sites/{siteID}/library/text", api.handleIngestText)
+	mux.HandleFunc("POST /v1/notify/link-codes", api.handleCreateLinkCode)
+	mux.HandleFunc("POST /v1/notify/max/webhook", api.handleMaxWebhook)
 
 	mux.HandleFunc("GET /v1/installs/{installKey}/config", api.handleInstallConfig)
 	mux.HandleFunc("POST /v1/installs/{installKey}/turns", api.handleInstallTurn)

@@ -156,10 +156,19 @@ func (a *API) handleInstallTranscription(w http.ResponseWriter, r *http.Request)
 }
 
 func (a *API) lookupInstall(r *http.Request) (InstallRecord, bool) {
+	key := r.PathValue("installKey")
+	if a.InstallSQL != nil {
+		rec, err := a.InstallSQL.Get(r.Context(), key)
+		if err == nil {
+			return InstallRecord{
+				Key: rec.Key, WorkspaceID: rec.WorkspaceID, SiteID: rec.SiteID,
+				AllowedOrigin: rec.AllowedOrigin, Title: rec.Title,
+			}, true
+		}
+	}
 	if a.Installs == nil {
 		return InstallRecord{}, false
 	}
-	key := r.PathValue("installKey")
 	return a.Installs.Get(key)
 }
 

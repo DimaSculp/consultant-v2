@@ -1,0 +1,85 @@
+package install
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+)
+
+type Record struct {
+	Key           string
+	WorkspaceID   string
+	SiteID        string
+	AllowedOrigin []string
+	Title         string
+}
+
+type SQLStore struct {
+	DB *sql.DB
+}
+
+func NewSQLStore(db *sql.DB) *SQLStore { return &SQLStore{DB: db} }
+
+func (s *SQLStore) Put(ctx context.Context, rec Record) error {
+	var keyID string
+	err := s.DB.QueryRowContext(ctx, `
+		INSERT INTO install_keys (workspace_id, site_id, public_key, status)
+		VALUES ($1::uuid, $2::uuid, $3, 'active')
+		ON CONFLICT (public_key) DO UPDATE SET status = 'active', updated_at = now()
+		RETURNING id::text`, rec.WorkspaceID, rec.SiteID, rec.Key).Scan(&keyID)
+	if err != nil {
+		return err
+	}
+	origins, _ := json.Marshal(rec.AllowedOrigin)
+	_, err = s.DB.ExecContext(ctx, `
+		INSERT INTO install_configs (workspace_id, site_id, title, allowed_origins)
+		VALUES ($1::uuid, $2::uuid, $3, $4::jsonb)
+		ON CONFLICT (site_id) DO UPDATE SET title = EXCLUDED.title, allowed_origins = EXCLUDED.allowed_origins, updated_at = now()`,
+		rec.WorkspaceID, rec.SiteID, nullTitle(rec.Title), string(origins))
+	return err
+}
+
+func (s *SQLStore) Get(ctx context.Context, key string) (Record, error) {
+	var rec Record
+	var origins []byte
+	err := s.DB.QueryRowContext(ctx, `
+		SELECT k.public_key, k.workspace_id::text, k.site_id::text, COALESCE(c.title, 'Assistant'), COALESCE(c.allowed_origins, '[]'::jsonb)
+		FROM install_keys k
+		LEFT JOIN install_configs c ON c.site_id = k.site_id
+		WHERE k.public_key = $1 AND k.status = 'active'`, key,
+	).Scan(&rec.Key, &rec.WorkspaceID, &rec.SiteID, &rec.Title, &origins)
+	if err != nil {
+		return Record{}, err
+	}
+	_ = json.Unmarshal(origins, &rec.AllowedOrigin)
+	return rec, nil
+}
+
+func (s *SQLStore) EnsureDemoInstall(ctx context.Context, workspaceID, siteID, key string) error {
+	return s.Put(ctx, Record{
+		Key: key, WorkspaceID: workspaceID, SiteID: siteID,
+		Title: "754Studio", AllowedOrigin: nil,
+	})
+}
+
+func CreateSite(ctx context.Context, db *sql.DB, workspaceID, name string) (siteID string, err error) {
+	err = db.QueryRowContext(ctx, `
+		INSERT INTO sites (workspace_id, name) VALUES ($1::uuid, $2)
+		RETURNING id::text`, workspaceID, name).Scan(&siteID)
+	if err != nil {
+		return "", fmt.Errorf("create site: %w", err)
+	}
+	_, _ = db.ExecContext(ctx, `
+		INSERT INTO site_personas (workspace_id, site_id, system_prompt, target_action)
+		VALUES ($1::uuid, $2::uuid, 'You are a helpful site consultant.', 'inquiry')
+		ON CONFLICT (site_id) DO NOTHING`, workspaceID, siteID)
+	return siteID, nil
+}
+
+func nullTitle(t string) string {
+	if t == "" {
+		return "Assistant"
+	}
+	return t
+}
