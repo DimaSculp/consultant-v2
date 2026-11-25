@@ -4,6 +4,8 @@ AI-консультант для сайтов и интернет-магазин
 
 Этот репозиторий — **только Go-бэкенд** (`studio` API + `worker`). Лендинг, кабинет и `install.js` — отдельный фронтенд-трек; контракт для них — OpenAPI ниже.
 
+**Frontend:** [754studio-web](https://github.com/DimaSculp/754studio-web) (chat-first `/` + `/classic`).
+
 ---
 
 ## С чего начать команде
