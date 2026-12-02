@@ -65,7 +65,7 @@ func (a *API) handleInstallConfig(w http.ResponseWriter, r *http.Request) {
 		"starter_chips": dialogue.DefaultStarterChips,
 		"mode":          "sales",
 	})
-
+}
 
 func (a *API) handleSalesBootstrap(w http.ResponseWriter, r *http.Request) {
 	if a.Sales == nil {
@@ -109,18 +109,32 @@ func (a *API) handleInstallTurn(w http.ResponseWriter, r *http.Request) {
 	if threadID == "" {
 		threadID = uuid.NewString()
 	}
+	var history []dialogue.Turn
 	if a.DB != nil {
 		if err := install.EnsureThread(r.Context(), a.DB, threadID, rec.WorkspaceID, rec.SiteID); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		stored, err := install.ListTurns(r.Context(), a.DB, threadID, 24)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		history = make([]dialogue.Turn, 0, len(stored))
+		for _, t := range stored {
+			history = append(history, dialogue.Turn{Role: t.Role, Content: t.Content})
+		}
 	}
 	reply, err := a.Dialogue.Reply(r.Context(), dialogue.Thread{
 		ID: threadID, WorkspaceID: rec.WorkspaceID, SiteID: rec.SiteID,
-	}, dialogue.DefaultPersona(), nil, req.Message)
+	}, dialogue.DefaultPersona(), history, req.Message)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	if a.DB != nil {
+		_ = install.AppendTurn(r.Context(), a.DB, rec.WorkspaceID, threadID, "user", strings.TrimSpace(req.Message), "", 0, 0)
+		_ = install.AppendTurn(r.Context(), a.DB, rec.WorkspaceID, threadID, "assistant", reply.Content, reply.Model, reply.TokensIn, reply.TokensOut)
 	}
 	out := map[string]any{
 		"thread_id":  threadID,

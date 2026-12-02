@@ -75,6 +75,52 @@ func EnsureThread(ctx context.Context, db *sql.DB, threadID, workspaceID, siteID
 	return err
 }
 
+// Turn is a persisted chat message for LLM history.
+type Turn struct {
+	Role    string
+	Content string
+}
+
+// ListTurns returns chronological turns for a thread (oldest first).
+func ListTurns(ctx context.Context, db *sql.DB, threadID string, limit int) ([]Turn, error) {
+	if db == nil || threadID == "" {
+		return nil, nil
+	}
+	if limit <= 0 {
+		limit = 24
+	}
+	rows, err := db.QueryContext(ctx, `
+		SELECT role, content FROM turns
+		WHERE thread_id = $1::uuid
+		ORDER BY created_at ASC
+		LIMIT $2`, threadID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Turn
+	for rows.Next() {
+		var t Turn
+		if err := rows.Scan(&t.Role, &t.Content); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// AppendTurn stores one user/assistant message on the thread.
+func AppendTurn(ctx context.Context, db *sql.DB, workspaceID, threadID, role, content, model string, tokensIn, tokensOut int) error {
+	if db == nil || threadID == "" || workspaceID == "" || content == "" {
+		return nil
+	}
+	_, err := db.ExecContext(ctx, `
+		INSERT INTO turns (workspace_id, thread_id, role, content, tokens_in, tokens_out, model)
+		VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, NULLIF($7, ''))`,
+		workspaceID, threadID, role, content, tokensIn, tokensOut, model)
+	return err
+}
+
 func CreateSite(ctx context.Context, db *sql.DB, workspaceID, name string) (siteID string, err error) {
 	err = db.QueryRowContext(ctx, `
 		INSERT INTO sites (workspace_id, name) VALUES ($1::uuid, $2)

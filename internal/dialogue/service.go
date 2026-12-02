@@ -76,11 +76,12 @@ func (s *Service) Reply(ctx context.Context, thread Thread, persona Persona, his
 		text := "Спасибо за интерес! Оставьте, пожалуйста, контакт — менеджер свяжется и всё подберёт."
 		return Reply{Content: text, OfferLead: true}, nil
 	}
-	contextBlock, err := s.Library.ContextBlock(ctx, thread.WorkspaceID, thread.SiteID, userText)
+	ragQuery := retrievalQuery(userText, history)
+	contextBlock, err := s.Library.ContextBlock(ctx, thread.WorkspaceID, thread.SiteID, ragQuery)
 	if err != nil {
 		return Reply{}, err
 	}
-	if strings.TrimSpace(contextBlock) == "" {
+	if strings.TrimSpace(contextBlock) == "" && len(history) == 0 {
 		text := "По этому вопросу точных данных в базе нет. Могу уточнить у менеджера — оставьте контакт в Telegram или телефон."
 		return Reply{Content: text, OfferLead: true}, nil
 	}
@@ -129,8 +130,12 @@ func (s *Service) buildMessages(persona Persona, history []Turn, userText, conte
 	}
 	b.WriteString("\n\n")
 	b.WriteString(guard)
-	b.WriteString("\n\nБаза знаний:\n")
-	b.WriteString(contextBlock)
+	if strings.TrimSpace(contextBlock) != "" {
+		b.WriteString("\n\nБаза знаний:\n")
+		b.WriteString(contextBlock)
+	} else {
+		b.WriteString("\n\nБаза знаний: (для этой реплики точных фрагментов нет — опирайся на историю диалога и не начинай разговор заново).")
+	}
 
 	msgs := []llm.ChatMessage{{Role: "system", Content: strings.TrimSpace(b.String())}}
 	start := 0
@@ -138,10 +143,43 @@ func (s *Service) buildMessages(persona Persona, history []Turn, userText, conte
 		start = len(history) - 12
 	}
 	for _, t := range history[start:] {
-		msgs = append(msgs, llm.ChatMessage{Role: t.Role, Content: t.Content})
+		role := t.Role
+		if role != "user" && role != "assistant" && role != "system" {
+			role = "assistant"
+		}
+		msgs = append(msgs, llm.ChatMessage{Role: role, Content: t.Content})
 	}
 	msgs = append(msgs, llm.ChatMessage{Role: "user", Content: userText})
 	return msgs
+}
+
+// retrievalQuery picks a better FAQ search string for short affirmations like «да».
+func retrievalQuery(userText string, history []Turn) string {
+	if !isShortAffirmation(userText) {
+		return userText
+	}
+	for i := len(history) - 1; i >= 0; i-- {
+		if history[i].Role == "user" && !isShortAffirmation(history[i].Content) {
+			return history[i].Content
+		}
+	}
+	for i := len(history) - 1; i >= 0; i-- {
+		if history[i].Role == "assistant" && strings.TrimSpace(history[i].Content) != "" {
+			return history[i].Content
+		}
+	}
+	return userText
+}
+
+func isShortAffirmation(text string) bool {
+	low := strings.ToLower(strings.TrimSpace(text))
+	low = strings.Trim(low, ".!,?…")
+	switch low {
+	case "да", "давай", "хорошо", "ок", "окей", "ага", "угу", "хочу", "конечно",
+		"yes", "ok", "okay", "sure", "yep", "+":
+		return true
+	}
+	return len([]rune(low)) <= 3
 }
 
 func shouldOfferLead(persona Persona, history []Turn, userText string) bool {
