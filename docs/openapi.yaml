@@ -180,6 +180,44 @@ components:
           description: Виджету стоит показать форму заявки
         model:
           type: string
+        cards:
+          type: array
+          description: Карточки UI (mock payment_link до живой ЮKassa)
+          items:
+            type: object
+            properties:
+              type:
+                type: string
+                example: payment_link
+              title:
+                type: string
+              amount:
+                type: string
+              url:
+                type: string
+              label:
+                type: string
+
+    BootstrapResponse:
+      type: object
+      required: [install_key]
+      properties:
+        install_key:
+          type: string
+          example: ik_754_sales_demo
+        welcome:
+          type: string
+        starter_chips:
+          type: array
+          items:
+            type: string
+        bot_name:
+          type: string
+          example: "754"
+        site_id:
+          type: string
+        title:
+          type: string
 
     InquiryRequest:
       type: object
@@ -554,6 +592,23 @@ paths:
         "200":
           description: ok / ignored
         "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /v1/public/754/bootstrap:
+    get:
+      tags: [Install]
+      summary: Bootstrap sales-агента 754 (ключ, чипы, welcome, seed FAQ)
+      operationId: salesBootstrap
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BootstrapResponse"
+        "503":
           content:
             application/json:
               schema:

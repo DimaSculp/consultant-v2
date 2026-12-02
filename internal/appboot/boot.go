@@ -17,6 +17,7 @@ import (
 	"github.com/754studio/consultant-v2/internal/llm"
 	"github.com/754studio/consultant-v2/internal/notify"
 	"github.com/754studio/consultant-v2/internal/queue"
+	"github.com/754studio/consultant-v2/internal/salesboot"
 	"github.com/754studio/consultant-v2/internal/store"
 	"github.com/754studio/consultant-v2/internal/workspace"
 )
@@ -91,19 +92,25 @@ func Open(ctx context.Context, cfg config.Config) (*App, error) {
 	allow := &allowance.Service{DB: db}
 	dlg := &dialogue.Service{Library: lib, LLM: chat, Allowance: allow}
 
+	sales := &salesboot.Seeder{DB: db, Library: lib}
+	if _, err := sales.Ensure(ctx); err != nil {
+		slog.Warn("sales bootstrap seed", "err", err)
+	}
+
 	api := &httpapi.API{
-		Workspace:  ws,
-		Dialogue:   dlg,
-		Inquiry:    inq,
-		Billing:    bill,
-		Installs:   httpapi.NewInstallStore(),
-		InstallSQL: install.NewSQLStore(db),
-		Studio:     httpapi.NewStudioSettings(),
-		DB:         db,
+		Workspace:     ws,
+		Dialogue:      dlg,
+		Inquiry:       inq,
+		Billing:       bill,
+		Installs:      httpapi.NewInstallStore(),
+		InstallSQL:    install.NewSQLStore(db),
+		Studio:        httpapi.NewStudioSettings(),
+		DB:            db,
 		LinkCodes:     &notify.LinkCodeStore{DB: db},
 		MaxToken:      cfg.MaxBotToken,
 		TelegramToken: cfg.TelegramToken,
 		Library:       lib,
+		Sales:         sales,
 	}
 
 	return &App{Cfg: cfg, DB: db, Queue: q, API: api, Library: lib, Notify: platform, Dialogue: dlg}, nil

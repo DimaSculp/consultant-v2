@@ -15,9 +15,12 @@ type ChatLLM interface {
 }
 
 type Persona struct {
-	SystemPrompt string
-	TargetAction string
-	Tone         string
+	SystemPrompt  string
+	TargetAction  string
+	Tone          string
+	Fallback      string
+	Forbidden     []string
+	AssistantName string
 }
 
 type Thread struct {
@@ -32,12 +35,28 @@ type Turn struct {
 	Content string
 }
 
+// AgentCard — карточка для виджета (совместима с 754studio-web AgentCard).
+type AgentCard struct {
+	Type          string         `json:"type"`
+	Title         string         `json:"title,omitempty"`
+	Amount        string         `json:"amount,omitempty"`
+	URL           string         `json:"url,omitempty"`
+	Label         string         `json:"label,omitempty"`
+	Description   string         `json:"description,omitempty"`
+	ConfirmLabel  string         `json:"confirm_label,omitempty"`
+	CancelLabel   string         `json:"cancel_label,omitempty"`
+	Items         []any          `json:"items,omitempty"`
+	Total         string         `json:"total,omitempty"`
+	ChipItems     []string       `json:"-"`
+}
+
 type Reply struct {
 	Content   string
 	OfferLead bool
 	Model     string
 	TokensIn  int
 	TokensOut int
+	Cards     []AgentCard
 }
 
 type Service struct {
@@ -62,7 +81,7 @@ func (s *Service) Reply(ctx context.Context, thread Thread, persona Persona, his
 		return Reply{}, err
 	}
 	if strings.TrimSpace(contextBlock) == "" {
-		text := "По этому вопросу точных данных в базе нет. Могу уточнить у менеджера — оставьте контакт."
+		text := "По этому вопросу точных данных в базе нет. Могу уточнить у менеджера — оставьте контакт в Telegram или телефон."
 		return Reply{Content: text, OfferLead: true}, nil
 	}
 	msgs := s.buildMessages(persona, history, userText, contextBlock)
@@ -73,13 +92,18 @@ func (s *Service) Reply(ctx context.Context, thread Thread, persona Persona, his
 	if s.Allowance != nil {
 		s.Allowance.RecordReply(ctx, thread.WorkspaceID, thread.SiteID, res.Model, res.TokensIn, res.TokensOut)
 	}
-	return Reply{
+	reply := Reply{
 		Content:   res.Content,
 		OfferLead: shouldOfferLead(persona, history, userText),
 		Model:     res.Model,
 		TokensIn:  res.TokensIn,
 		TokensOut: res.TokensOut,
-	}, nil
+	}
+	if card, ok := MockPaymentCardForMessage(userText); ok {
+		reply.Cards = []AgentCard{card}
+		reply.OfferLead = true
+	}
+	return reply, nil
 }
 
 func (s *Service) buildMessages(persona Persona, history []Turn, userText, contextBlock string) []llm.ChatMessage {
@@ -88,8 +112,27 @@ func (s *Service) buildMessages(persona Persona, history []Turn, userText, conte
 	if strings.TrimSpace(guard) == "" {
 		guard = DefaultGuardrail
 	}
-	system := strings.TrimSpace(persona.SystemPrompt + "\n\n" + guard + "\n\nБаза знаний:\n" + contextBlock)
-	msgs := []llm.ChatMessage{{Role: "system", Content: system}}
+	var b strings.Builder
+	b.WriteString(persona.SystemPrompt)
+	b.WriteString("\n\n")
+	b.WriteString(DefaultGoal)
+	b.WriteString("\nТон: ")
+	b.WriteString(persona.Tone)
+	if len(persona.Forbidden) > 0 {
+		b.WriteString("\nЗапрещено: ")
+		b.WriteString(strings.Join(persona.Forbidden, "; "))
+		b.WriteByte('.')
+	}
+	if persona.Fallback != "" {
+		b.WriteString("\nЕсли нет ответа в базе: ")
+		b.WriteString(persona.Fallback)
+	}
+	b.WriteString("\n\n")
+	b.WriteString(guard)
+	b.WriteString("\n\nБаза знаний:\n")
+	b.WriteString(contextBlock)
+
+	msgs := []llm.ChatMessage{{Role: "system", Content: strings.TrimSpace(b.String())}}
 	start := 0
 	if len(history) > 12 {
 		start = len(history) - 12
@@ -116,9 +159,9 @@ func shouldOfferLead(persona Persona, history []Turn, userText string) bool {
 	}
 	low := strings.ToLower(userText)
 	for _, k := range []string{
-		"цен", "стоим", "скольк", "прайс", "руб",
+		"цен", "стоим", "скольк", "прайс", "руб", "тариф",
 		"заказ", "купит", "оплат", "доставк", "налич",
-		"запис", "хочу", "нужно", "можно ли",
+		"запис", "хочу", "нужно", "можно ли", "подключ", "пробн",
 		"price", "cost", "buy", "order",
 	} {
 		if strings.Contains(low, k) {
@@ -126,4 +169,32 @@ func shouldOfferLead(persona Persona, history []Turn, userText string) bool {
 		}
 	}
 	return false
+}
+
+// MockPaymentCardForMessage — демо-счёт ЮKassa для Бизнес/Про без живого провайдера.
+func MockPaymentCardForMessage(userText string) (AgentCard, bool) {
+	low := strings.ToLower(userText)
+	wantsPay := strings.Contains(low, "оплат") || strings.Contains(low, "счёт") ||
+		strings.Contains(low, "счет") || strings.Contains(low, "квитан") ||
+		strings.Contains(low, "купить") || strings.Contains(low, "оформить")
+	if !wantsPay {
+		return AgentCard{}, false
+	}
+	// Старт — без карточки оплаты.
+	if strings.Contains(low, "старт") && !strings.Contains(low, "бизнес") && !strings.Contains(low, "про") {
+		return AgentCard{}, false
+	}
+	amount := "5 000 ₽"
+	title := "Тариф «Бизнес» — 1 месяц"
+	if strings.Contains(low, "про") || strings.Contains(low, "10000") || strings.Contains(low, "10 000") {
+		amount = "10 000 ₽"
+		title = "Тариф «Про» — 1 месяц"
+	}
+	return AgentCard{
+		Type:   "payment_link",
+		Title:  title,
+		Amount: amount,
+		URL:    "#mock-pay",
+		Label:  "Оплатить (демо)",
+	}, true
 }

@@ -58,9 +58,32 @@ func (a *API) handleInstallConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"title":   rec.Title,
-		"site_id": rec.SiteID,
+		"title":         "754",
+		"site_id":       rec.SiteID,
+		"bot_name":      dialogue.AssistantName,
+		"welcome":       dialogue.DefaultWelcome,
+		"starter_chips": dialogue.DefaultStarterChips,
+		"mode":          "sales",
 	})
+
+
+func (a *API) handleSalesBootstrap(w http.ResponseWriter, r *http.Request) {
+	if a.Sales == nil {
+		writeError(w, http.StatusServiceUnavailable, "sales bootstrap unavailable")
+		return
+	}
+	boot, err := a.Sales.Ensure(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if a.Installs != nil {
+		a.Installs.Put(InstallRecord{
+			Key: boot.InstallKey, SiteID: boot.SiteID, Title: boot.Title,
+			AllowedOrigin: []string{"http://localhost:3000", "http://127.0.0.1:3000"},
+		})
+	}
+	writeJSON(w, http.StatusOK, boot)
 }
 
 func (a *API) handleInstallTurn(w http.ResponseWriter, r *http.Request) {
@@ -99,12 +122,16 @@ func (a *API) handleInstallTurn(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	out := map[string]any{
 		"thread_id":  threadID,
 		"content":    reply.Content,
 		"offer_lead": reply.OfferLead,
 		"model":      reply.Model,
-	})
+	}
+	if len(reply.Cards) > 0 {
+		out["cards"] = reply.Cards
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 type inquiryRequest struct {
