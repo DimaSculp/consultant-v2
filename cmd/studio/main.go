@@ -12,6 +12,7 @@ import (
 	"github.com/754studio/consultant-v2/internal/appboot"
 	"github.com/754studio/consultant-v2/internal/config"
 	"github.com/754studio/consultant-v2/internal/httpapi"
+	"github.com/754studio/consultant-v2/internal/notify"
 )
 
 func main() {
@@ -29,10 +30,14 @@ func main() {
 	}
 	defer app.Close()
 
+	if cfg.TelegramToken != "" && app.API.LinkCodes != nil {
+		notify.StartTelegramPoller(ctx, cfg.TelegramToken, app.API.LinkCodes, app.DB)
+	}
+
 	mux := httpapi.NewMux(app.API)
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           mux,
+		Handler:           httpapi.WithCORS(mux),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 

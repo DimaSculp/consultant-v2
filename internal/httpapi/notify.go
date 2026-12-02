@@ -47,6 +47,24 @@ type maxWebhookBody struct {
 	UpdateType string `json:"update_type"`
 }
 
+func (a *API) handleTelegramWebhook(w http.ResponseWriter, r *http.Request) {
+	if a.DB == nil || a.LinkCodes == nil {
+		writeError(w, http.StatusServiceUnavailable, "notify unavailable")
+		return
+	}
+	var upd notify.TelegramUpdate
+	if err := json.NewDecoder(r.Body).Decode(&upd); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if err := notify.ProcessTelegramUpdate(r.Context(), a.LinkCodes, a.DB, a.TelegramToken, upd); err != nil {
+		// Still 200 so Telegram does not retry forever on bad codes.
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
 func (a *API) handleMaxWebhook(w http.ResponseWriter, r *http.Request) {
 	if a.DB == nil || a.LinkCodes == nil {
 		writeError(w, http.StatusServiceUnavailable, "notify unavailable")

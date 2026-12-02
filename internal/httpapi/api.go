@@ -25,8 +25,9 @@ type API struct {
 	Studio     *StudioSettings
 	Library    *library.Service
 	DB         *sql.DB
-	LinkCodes  *notify.LinkCodeStore
-	MaxToken   string
+	LinkCodes     *notify.LinkCodeStore
+	MaxToken      string
+	TelegramToken string
 }
 
 // NewMux wires HTTP routes for 754Studio.
@@ -52,6 +53,7 @@ func NewMux(api *API) *http.ServeMux {
 	mux.HandleFunc("POST /v1/sites/{siteID}/library/text", api.handleIngestText)
 	mux.HandleFunc("POST /v1/notify/link-codes", api.handleCreateLinkCode)
 	mux.HandleFunc("POST /v1/notify/max/webhook", api.handleMaxWebhook)
+	mux.HandleFunc("POST /v1/notify/telegram/webhook", api.handleTelegramWebhook)
 
 	mux.HandleFunc("GET /v1/installs/{installKey}/config", api.handleInstallConfig)
 	mux.HandleFunc("POST /v1/installs/{installKey}/turns", api.handleInstallTurn)
@@ -74,9 +76,11 @@ func handleHealthz(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(v)
 }
 
 func writeError(w http.ResponseWriter, status int, msg string) {

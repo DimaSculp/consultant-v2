@@ -8,6 +8,7 @@ import (
 
 	"github.com/754studio/consultant-v2/internal/dialogue"
 	"github.com/754studio/consultant-v2/internal/inquiry"
+	"github.com/754studio/consultant-v2/internal/install"
 	"github.com/google/uuid"
 )
 
@@ -85,6 +86,12 @@ func (a *API) handleInstallTurn(w http.ResponseWriter, r *http.Request) {
 	if threadID == "" {
 		threadID = uuid.NewString()
 	}
+	if a.DB != nil {
+		if err := install.EnsureThread(r.Context(), a.DB, threadID, rec.WorkspaceID, rec.SiteID); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
 	reply, err := a.Dialogue.Reply(r.Context(), dialogue.Thread{
 		ID: threadID, WorkspaceID: rec.WorkspaceID, SiteID: rec.SiteID,
 	}, dialogue.DefaultPersona(), nil, req.Message)
@@ -125,6 +132,12 @@ func (a *API) handleInstallInquiry(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
+	}
+	if a.DB != nil && req.ThreadID != "" {
+		if err := install.EnsureThread(r.Context(), a.DB, req.ThreadID, rec.WorkspaceID, rec.SiteID); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
 	}
 	in, err := a.Inquiry.Create(r.Context(), inquiry.Inquiry{
 		WorkspaceID: rec.WorkspaceID,
