@@ -186,7 +186,7 @@ Telegram: нужен `TELEGRAM_BOT_TOKEN` и `telegram_chat_id` в notify JSON (
 2. Редирект пользователя на `pay_url`.
 3. Провайдер → `POST /v1/charges/callbacks/{provider}` → entitlement active.
 
-Тарифы: `start` 4900₽ / `business` 7900₽ / `studio` 12900₽ (см. `billing.DefaultTiers`).
+Тарифы: `start` 3500₽ / `business` 5000₽ / `studio` (Про) 10000₽ (см. `billing.DefaultTiers`).
 
 ### F. Studio admin (внутренняя панель 754)
 

@@ -19,9 +19,9 @@ type Tier struct {
 }
 
 var DefaultTiers = []Tier{
-	{Code: "start", PriceRub: 4900, MonthlyReplies: 300, SitesLimit: 1, VoiceMinutes: 0},
-	{Code: "business", PriceRub: 7900, MonthlyReplies: 500, SitesLimit: 3, VoiceMinutes: 60},
-	{Code: "studio", PriceRub: 12900, MonthlyReplies: 1000, SitesLimit: 5, VoiceMinutes: 200},
+	{Code: "start", PriceRub: 3500, MonthlyReplies: 300, SitesLimit: 1, VoiceMinutes: 0},
+	{Code: "business", PriceRub: 5000, MonthlyReplies: 500, SitesLimit: 1, VoiceMinutes: 60},
+	{Code: "studio", PriceRub: 10000, MonthlyReplies: 1000, SitesLimit: 3, VoiceMinutes: 200},
 }
 
 type Charge struct {

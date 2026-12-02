@@ -11,23 +11,25 @@ import (
 	"github.com/754studio/consultant-v2/internal/install"
 	"github.com/754studio/consultant-v2/internal/library"
 	"github.com/754studio/consultant-v2/internal/notify"
+	"github.com/754studio/consultant-v2/internal/salesboot"
 	"github.com/754studio/consultant-v2/internal/workspace"
 )
 
 // API holds HTTP dependencies for 754Studio.
 type API struct {
-	Workspace  *workspace.Service
-	Dialogue   *dialogue.Service
-	Inquiry    *inquiry.Service
-	Billing    *billing.Service
-	Installs   *InstallStore
-	InstallSQL *install.SQLStore
-	Studio     *StudioSettings
-	Library    *library.Service
-	DB         *sql.DB
+	Workspace     *workspace.Service
+	Dialogue      *dialogue.Service
+	Inquiry       *inquiry.Service
+	Billing       *billing.Service
+	Installs      *InstallStore
+	InstallSQL    *install.SQLStore
+	Studio        *StudioSettings
+	Library       *library.Service
+	DB            *sql.DB
 	LinkCodes     *notify.LinkCodeStore
 	MaxToken      string
 	TelegramToken string
+	Sales         *salesboot.Seeder
 }
 
 // NewMux wires HTTP routes for 754Studio.
@@ -55,6 +57,7 @@ func NewMux(api *API) *http.ServeMux {
 	mux.HandleFunc("POST /v1/notify/max/webhook", api.handleMaxWebhook)
 	mux.HandleFunc("POST /v1/notify/telegram/webhook", api.handleTelegramWebhook)
 
+	mux.HandleFunc("GET /v1/public/754/bootstrap", api.handleSalesBootstrap)
 	mux.HandleFunc("GET /v1/installs/{installKey}/config", api.handleInstallConfig)
 	mux.HandleFunc("POST /v1/installs/{installKey}/turns", api.handleInstallTurn)
 	mux.HandleFunc("POST /v1/installs/{installKey}/inquiries", api.handleInstallInquiry)
