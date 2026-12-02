@@ -63,6 +63,18 @@ func (s *SQLStore) EnsureDemoInstall(ctx context.Context, workspaceID, siteID, k
 	})
 }
 
+// EnsureThread creates a guest thread row if missing (turns/inquiries FK).
+func EnsureThread(ctx context.Context, db *sql.DB, threadID, workspaceID, siteID string) error {
+	if db == nil || threadID == "" || workspaceID == "" || siteID == "" {
+		return nil
+	}
+	_, err := db.ExecContext(ctx, `
+		INSERT INTO threads (id, workspace_id, site_id)
+		VALUES ($1::uuid, $2::uuid, $3::uuid)
+		ON CONFLICT (id) DO NOTHING`, threadID, workspaceID, siteID)
+	return err
+}
+
 func CreateSite(ctx context.Context, db *sql.DB, workspaceID, name string) (siteID string, err error) {
 	err = db.QueryRowContext(ctx, `
 		INSERT INTO sites (workspace_id, name) VALUES ($1::uuid, $2)

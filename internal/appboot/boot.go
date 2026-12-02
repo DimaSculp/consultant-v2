@@ -100,9 +100,10 @@ func Open(ctx context.Context, cfg config.Config) (*App, error) {
 		InstallSQL: install.NewSQLStore(db),
 		Studio:     httpapi.NewStudioSettings(),
 		DB:         db,
-		LinkCodes:  &notify.LinkCodeStore{DB: db},
-		MaxToken:   cfg.MaxBotToken,
-		Library:    lib,
+		LinkCodes:     &notify.LinkCodeStore{DB: db},
+		MaxToken:      cfg.MaxBotToken,
+		TelegramToken: cfg.TelegramToken,
+		Library:       lib,
 	}
 
 	return &App{Cfg: cfg, DB: db, Queue: q, API: api, Library: lib, Notify: platform, Dialogue: dlg}, nil
