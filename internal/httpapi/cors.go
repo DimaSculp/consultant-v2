@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"net/http"
+	"os"
 	"strings"
 )
 
@@ -30,8 +31,18 @@ func originAllowedForCORS(origin string) bool {
 	}
 	switch origin {
 	case "http://localhost:3000", "http://127.0.0.1:3000",
-		"http://localhost:3001", "http://127.0.0.1:3001":
+		"http://localhost:3001", "http://127.0.0.1:3001",
+		"http://46.149.68.193:3000":
 		return true
 	}
-	return strings.HasPrefix(origin, "http://localhost:") || strings.HasPrefix(origin, "http://127.0.0.1:")
+	if strings.HasPrefix(origin, "http://localhost:") || strings.HasPrefix(origin, "http://127.0.0.1:") {
+		return true
+	}
+	// Extra origins from env: comma-separated full origins.
+	for _, o := range strings.Split(os.Getenv("CORS_ALLOWED_ORIGINS"), ",") {
+		if strings.TrimSpace(o) == origin {
+			return true
+		}
+	}
+	return false
 }

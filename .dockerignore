@@ -1,0 +1,13 @@
+.git
+.github
+bin
+tmp
+*.md
+.env
+.env.*
+!.env.example
+deploy/server/.env
+**/*_test.go
+coverage.out
+.idea
+.vscode
