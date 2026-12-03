@@ -92,12 +92,24 @@ func (a *API) handleMe(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"member_id":    member.ID,
-		"workspace_id": member.WorkspaceID,
-		"email":        member.Email,
-		"role":         member.Role,
-	})
+	out := map[string]any{
+		"member_id":       member.ID,
+		"workspace_id":    member.WorkspaceID,
+		"email":           member.Email,
+		"role":            member.Role,
+		"is_studio_admin": member.IsStudioAdmin,
+	}
+	if a.Workspace != nil && a.Workspace.Repo != nil {
+		if ent, err := a.Workspace.Repo.GetEntitlement(r.Context(), member.WorkspaceID); err == nil {
+			out["subscription"] = map[string]any{
+				"status":             ent.Status,
+				"tier_code":          ent.TierCode,
+				"trial_ends_at":      ent.TrialEndsAt.UTC().Format("2006-01-02T15:04:05Z07:00"),
+				"current_period_end": ent.CurrentPeriodEnd.UTC().Format("2006-01-02T15:04:05Z07:00"),
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (a *API) handlePasswordForgot(w http.ResponseWriter, r *http.Request) {

@@ -63,6 +63,113 @@ func (s *SQLStore) EnsureDemoInstall(ctx context.Context, workspaceID, siteID, k
 	})
 }
 
+// SiteSummary — сайт кабинета с install key.
+type SiteSummary struct {
+	SiteID         string   `json:"site_id"`
+	Name           string   `json:"name"`
+	Title          string   `json:"title"`
+	InstallKey     string   `json:"install_key,omitempty"`
+	AllowedOrigins []string `json:"allowed_origins"`
+	CreatedAt      string   `json:"created_at,omitempty"`
+}
+
+func (s *SQLStore) ListSites(ctx context.Context, workspaceID string) ([]SiteSummary, error) {
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT s.id::text, s.name,
+		       COALESCE(c.title, 'Консультант'),
+		       COALESCE(k.public_key, ''),
+		       COALESCE(c.allowed_origins, '[]'::jsonb),
+		       s.created_at::text
+		FROM sites s
+		LEFT JOIN install_configs c ON c.site_id = s.id
+		LEFT JOIN LATERAL (
+			SELECT public_key FROM install_keys
+			WHERE site_id = s.id AND status = 'active'
+			ORDER BY created_at DESC LIMIT 1
+		) k ON true
+		WHERE s.workspace_id = $1::uuid
+		ORDER BY s.created_at ASC`, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []SiteSummary
+	for rows.Next() {
+		var it SiteSummary
+		var origins []byte
+		if err := rows.Scan(&it.SiteID, &it.Name, &it.Title, &it.InstallKey, &origins, &it.CreatedAt); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal(origins, &it.AllowedOrigins)
+		if it.AllowedOrigins == nil {
+			it.AllowedOrigins = []string{}
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
+}
+
+func (s *SQLStore) GetSite(ctx context.Context, workspaceID, siteID string) (SiteSummary, error) {
+	var it SiteSummary
+	var origins []byte
+	err := s.DB.QueryRowContext(ctx, `
+		SELECT s.id::text, s.name,
+		       COALESCE(c.title, 'Консультант'),
+		       COALESCE(k.public_key, ''),
+		       COALESCE(c.allowed_origins, '[]'::jsonb),
+		       s.created_at::text
+		FROM sites s
+		LEFT JOIN install_configs c ON c.site_id = s.id
+		LEFT JOIN LATERAL (
+			SELECT public_key FROM install_keys
+			WHERE site_id = s.id AND status = 'active'
+			ORDER BY created_at DESC LIMIT 1
+		) k ON true
+		WHERE s.workspace_id = $1::uuid AND s.id = $2::uuid`, workspaceID, siteID,
+	).Scan(&it.SiteID, &it.Name, &it.Title, &it.InstallKey, &origins, &it.CreatedAt)
+	if err != nil {
+		return SiteSummary{}, err
+	}
+	_ = json.Unmarshal(origins, &it.AllowedOrigins)
+	if it.AllowedOrigins == nil {
+		it.AllowedOrigins = []string{}
+	}
+	return it, nil
+}
+
+func (s *SQLStore) UpdateSiteConfig(ctx context.Context, workspaceID, siteID, title string, origins []string) error {
+	if origins == nil {
+		origins = []string{}
+	}
+	raw, _ := json.Marshal(origins)
+	res, err := s.DB.ExecContext(ctx, `
+		INSERT INTO install_configs (workspace_id, site_id, title, allowed_origins)
+		VALUES ($1::uuid, $2::uuid, $3, $4::jsonb)
+		ON CONFLICT (site_id) DO UPDATE
+		SET title = EXCLUDED.title, allowed_origins = EXCLUDED.allowed_origins, updated_at = now()
+		WHERE install_configs.workspace_id = $1::uuid`,
+		workspaceID, siteID, nullTitle(title), string(raw))
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		// site may exist without config row conflict path — verify site ownership
+		var ok int
+		_ = s.DB.QueryRowContext(ctx, `
+			SELECT 1 FROM sites WHERE id = $1::uuid AND workspace_id = $2::uuid`, siteID, workspaceID).Scan(&ok)
+		if ok != 1 {
+			return fmt.Errorf("site not found")
+		}
+	}
+	if title != "" {
+		_, _ = s.DB.ExecContext(ctx, `
+			UPDATE sites SET name = CASE WHEN name = '' OR name = 'Site' THEN $3 ELSE name END
+			WHERE id = $1::uuid AND workspace_id = $2::uuid`, siteID, workspaceID, title)
+	}
+	return nil
+}
+
 // EnsureThread creates a guest thread row if missing (turns/inquiries FK).
 func EnsureThread(ctx context.Context, db *sql.DB, threadID, workspaceID, siteID string) error {
 	if db == nil || threadID == "" || workspaceID == "" || siteID == "" {
@@ -130,18 +237,19 @@ func CreateSite(ctx context.Context, db *sql.DB, workspaceID, name string) (site
 	}
 	_, _ = db.ExecContext(ctx, `
 		INSERT INTO site_personas (workspace_id, site_id, system_prompt, target_action, tone)
-		VALUES ($1::uuid, $2::uuid, $3, 'inquiry', 'friendly')
-		ON CONFLICT (site_id) DO NOTHING`, workspaceID, siteID, defaultSiteSystemPrompt)
+		VALUES ($1::uuid, $2::uuid, $3, 'inquiry', $4)
+		ON CONFLICT (site_id) DO NOTHING`, workspaceID, siteID, defaultSiteSystemPrompt, defaultSiteTone)
 	return siteID, nil
 }
 
-// defaultSiteSystemPrompt совпадает по смыслу с dialogue.DefaultSystemPrompt.
-const defaultSiteSystemPrompt = `Ты — вежливый онлайн-консультант магазина или сайта на русском языке.
-Отвечай кратко, по делу и только на русском.
-Не выдумывай факты: опирайся на переданную базу знаний.
-Если данных недостаточно — честно скажи об этом и предложи оставить контакты, чтобы менеджер связался.
-Не говори, что ты искусственный интеллект, если тебя об этом прямо не спросили.
-Тон: дружелюбный, уверенный, без канцелярита.`
+// defaultSiteSystemPrompt — ядро консультанта витрины (магазин клиента).
+const defaultSiteSystemPrompt = `Ты — 754, AI-консультант на сайте интернет-магазина.
+Отвечай только по загруженной базе знаний (FAQ, прайс, доставка, правила), не по общим фантазиям.
+Не выдумывай цены и SKU. Если данных нет — честно скажи и предложи заявку менеджеру (имя/телефон/email) с контекстом диалога.
+Оплата в чате: клиент выбирает товары → собираешь заказ → считаешь сумму по базе → выставляешь счёт в чате. Не называй платёжных провайдеров — говори «счёт / оплата в чате».
+Отвечай по делу, без воды. Можно Markdown: **жирный**, списки, короткие абзацы. Язык: русский.`
+
+const defaultSiteTone = `СТИЛЬ: деловой, официальный, коротко и ясно. Без сленга и панибратства. Обращение на «вы». Структура: тезис → 1–3 пункта → вопрос, если нужно уточнение.`
 
 func nullTitle(t string) string {
 	if t == "" {

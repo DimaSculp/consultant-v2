@@ -37,6 +37,7 @@ type Repository interface {
 	GetDocument(ctx context.Context, id string) (Document, error)
 	UpdateDocumentStatus(ctx context.Context, id, status, errText string) error
 	ListDocuments(ctx context.Context, workspaceID, siteID string) ([]Document, error)
+	DeleteDocument(ctx context.Context, workspaceID, siteID, documentID string) error
 	ReplacePassages(ctx context.Context, documentID string, passages []Passage) error
 	SearchPassages(ctx context.Context, workspaceID, siteID string, query []float32, topK int) ([]Passage, error)
 }

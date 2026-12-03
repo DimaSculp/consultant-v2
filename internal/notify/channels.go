@@ -24,7 +24,20 @@ func (LogChannel) Send(_ context.Context, workspaceID string, msg string) error 
 }
 
 func FormatInquiryMessage(in inquiry.Inquiry) string {
-	return fmt.Sprintf("Новая заявка: %s / %s / %s (сайт %s)", in.Name, in.Phone, in.Email, in.SiteID)
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		name = "—"
+	}
+	phone := strings.TrimSpace(in.Phone)
+	if phone == "" {
+		phone = "—"
+	}
+	email := strings.TrimSpace(in.Email)
+	if email == "" {
+		email = "—"
+	}
+	return fmt.Sprintf("Новая заявка 754\nИмя: %s\nТелефон: %s\nEmail: %s\nСайт: %s\nЗаявка: %s",
+		name, phone, email, in.SiteID, in.ID)
 }
 
 type TelegramChannel struct {
@@ -135,15 +148,16 @@ type SettingsLoader interface {
 }
 
 type Platform struct {
-	TelegramToken string
-	MaxToken      string
-	MailHost      string
-	MailPort      int
-	MailUser      string
-	MailPass      string
-	MailFrom      string
-	Settings      SettingsLoader
-	HTTP          *http.Client
+	TelegramToken         string
+	TelegramDefaultChatID string
+	MaxToken              string
+	MailHost              string
+	MailPort              int
+	MailUser              string
+	MailPass              string
+	MailFrom              string
+	Settings              SettingsLoader
+	HTTP                  *http.Client
 }
 
 func (p *Platform) NotifyInquiry(ctx context.Context, in inquiry.Inquiry) error {
@@ -156,9 +170,14 @@ func (p *Platform) NotifyInquiry(ctx context.Context, in inquiry.Inquiry) error 
 	var wn WorkspaceNotify
 	_ = json.Unmarshal([]byte(raw), &wn)
 
+	tgChat := strings.TrimSpace(wn.TelegramChatID)
+	if tgChat == "" {
+		tgChat = strings.TrimSpace(p.TelegramDefaultChatID)
+	}
+
 	var channels []Channel
-	if p.TelegramToken != "" && wn.TelegramChatID != "" {
-		channels = append(channels, &TelegramChannel{Token: p.TelegramToken, ChatID: wn.TelegramChatID, HTTP: p.HTTP})
+	if p.TelegramToken != "" && tgChat != "" {
+		channels = append(channels, &TelegramChannel{Token: p.TelegramToken, ChatID: tgChat, HTTP: p.HTTP})
 	}
 	if p.MaxToken != "" && wn.MaxChatID != "" {
 		channels = append(channels, &MaxChannel{Token: p.MaxToken, ChatID: wn.MaxChatID, HTTP: p.HTTP})
@@ -174,7 +193,16 @@ func (p *Platform) NotifyInquiry(ctx context.Context, in inquiry.Inquiry) error 
 		})
 	}
 	if len(channels) == 0 {
+		slog.Warn("notify: no delivery channels configured",
+			"workspace_id", in.WorkspaceID,
+			"has_telegram_token", p.TelegramToken != "",
+			"telegram_chat_id", tgChat != "",
+		)
 		channels = append(channels, LogChannel{})
 	}
-	return (&Service{Channels: channels}).NotifyInquiry(ctx, in)
+	err := (&Service{Channels: channels}).NotifyInquiry(ctx, in)
+	if err != nil {
+		slog.Error("notify inquiry failed", "workspace_id", in.WorkspaceID, "inquiry_id", in.ID, "err", err)
+	}
+	return err
 }

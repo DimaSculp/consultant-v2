@@ -114,8 +114,10 @@ func (s *Service) Create(ctx context.Context, in Inquiry) (Inquiry, error) {
 		return Inquiry{}, err
 	}
 	if s.Queue != nil {
-		_ = s.Queue.EnqueueNotifyInquiry(ctx, created)
-		return created, nil
+		if err := s.Queue.EnqueueNotifyInquiry(ctx, created); err == nil {
+			return created, nil
+		}
+		// Redis/queue down — sync fallback so заявки не теряются.
 	}
 	if s.Notifier != nil {
 		_ = s.Notifier.NotifyInquiry(ctx, created)

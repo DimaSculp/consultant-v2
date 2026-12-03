@@ -209,7 +209,7 @@ func shouldOfferLead(persona Persona, history []Turn, userText string) bool {
 	return false
 }
 
-// MockPaymentCardForMessage — демо-счёт ЮKassa для Бизнес/Про без живого провайдера.
+// MockPaymentCardForMessage — демо-счёт в чате для Бизнес/Про (без живого провайдера).
 func MockPaymentCardForMessage(userText string) (AgentCard, bool) {
 	low := strings.ToLower(userText)
 	wantsPay := strings.Contains(low, "оплат") || strings.Contains(low, "счёт") ||

@@ -165,6 +165,10 @@ components:
           type: string
           format: uuid
           description: Если пусто — сервер создаст новый
+        style:
+          type: string
+          enum: [formal, street]
+          description: Тон ответа (деловый | пацанский). По умолчанию formal. Общее продуктовое ядро одно, меняется только стиль.
 
     TurnResponse:
       type: object
@@ -182,7 +186,7 @@ components:
           type: string
         cards:
           type: array
-          description: Карточки UI (mock payment_link до живой ЮKassa)
+          description: Карточки UI (mock payment_link — демо счёта в чате)
           items:
             type: object
             properties:

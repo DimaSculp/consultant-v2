@@ -20,8 +20,9 @@ type Config struct {
 	LLMAPIKey      string
 	LLMChatModel   string
 	LLMEmbedModel  string
-	TelegramToken  string
-	MaxBotToken    string
+	TelegramToken         string
+	TelegramDefaultChatID string
+	MaxBotToken           string
 	MailSMTPHost   string
 	MailSMTPPort   int
 	MailSMTPUser   string
@@ -48,8 +49,9 @@ func Load() Config {
 		LLMAPIKey:      os.Getenv("LLM_API_KEY"),
 		LLMChatModel:   envOr("LLM_CHAT_MODEL", "gpt-5.6-luna"),
 		LLMEmbedModel:  envOr("LLM_EMBED_MODEL", "text-embedding-3-small"),
-		TelegramToken:  os.Getenv("TELEGRAM_BOT_TOKEN"),
-		MaxBotToken:    os.Getenv("MAX_BOT_TOKEN"),
+		TelegramToken:         os.Getenv("TELEGRAM_BOT_TOKEN"),
+		TelegramDefaultChatID: os.Getenv("TELEGRAM_DEFAULT_CHAT_ID"),
+		MaxBotToken:           os.Getenv("MAX_BOT_TOKEN"),
 		MailSMTPHost:   os.Getenv("MAIL_SMTP_HOST"),
 		MailSMTPPort:   envInt("MAIL_SMTP_PORT", 587),
 		MailSMTPUser:   os.Getenv("MAIL_SMTP_USER"),

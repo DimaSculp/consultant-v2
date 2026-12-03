@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 
+	"github.com/754studio/consultant-v2/internal/allowance"
 	"github.com/754studio/consultant-v2/internal/billing"
 	"github.com/754studio/consultant-v2/internal/dialogue"
 	"github.com/754studio/consultant-v2/internal/inquiry"
@@ -21,6 +22,7 @@ type API struct {
 	Dialogue      *dialogue.Service
 	Inquiry       *inquiry.Service
 	Billing       *billing.Service
+	Allowance     *allowance.Service
 	Installs      *InstallStore
 	InstallSQL    *install.SQLStore
 	Studio        *StudioSettings
@@ -51,8 +53,23 @@ func NewMux(api *API) *http.ServeMux {
 		mux.HandleFunc("POST /v1/auth/password/reset", api.handlePasswordReset)
 	}
 
+	mux.HandleFunc("GET /v1/sites", api.handleListSites)
 	mux.HandleFunc("POST /v1/sites", api.handleCreateSite)
+	mux.HandleFunc("GET /v1/sites/{siteID}", api.handleGetSite)
+	mux.HandleFunc("PATCH /v1/sites/{siteID}", api.handleUpdateSite)
+	mux.HandleFunc("GET /v1/sites/{siteID}/library", api.handleListLibrary)
 	mux.HandleFunc("POST /v1/sites/{siteID}/library/text", api.handleIngestText)
+	mux.HandleFunc("POST /v1/sites/{siteID}/library/markdown", api.handleIngestMarkdown)
+	mux.HandleFunc("DELETE /v1/sites/{siteID}/library/{documentID}", api.handleDeleteLibraryDoc)
+
+	mux.HandleFunc("GET /v1/billing/tiers", api.handlePublicTiers)
+	mux.HandleFunc("GET /v1/billing/subscription", api.handleSubscription)
+	mux.HandleFunc("GET /v1/billing/usage", api.handleUsage)
+	mux.HandleFunc("POST /v1/charges/checkout", api.handleCheckout)
+	mux.HandleFunc("POST /v1/charges/callbacks/{provider}", api.handleChargeCallback)
+
+	mux.HandleFunc("GET /v1/workspace/notify", api.handleNotifyGet)
+	mux.HandleFunc("PUT /v1/workspace/notify", api.handleNotifyPut)
 	mux.HandleFunc("POST /v1/notify/link-codes", api.handleCreateLinkCode)
 	mux.HandleFunc("POST /v1/notify/max/webhook", api.handleMaxWebhook)
 	mux.HandleFunc("POST /v1/notify/telegram/webhook", api.handleTelegramWebhook)
@@ -62,9 +79,6 @@ func NewMux(api *API) *http.ServeMux {
 	mux.HandleFunc("POST /v1/installs/{installKey}/turns", api.handleInstallTurn)
 	mux.HandleFunc("POST /v1/installs/{installKey}/inquiries", api.handleInstallInquiry)
 	mux.HandleFunc("POST /v1/installs/{installKey}/transcriptions", api.handleInstallTranscription)
-
-	mux.HandleFunc("POST /v1/charges/checkout", api.handleCheckout)
-	mux.HandleFunc("POST /v1/charges/callbacks/{provider}", api.handleChargeCallback)
 
 	mux.HandleFunc("GET /v1/studio/tiers", api.handleStudioTiers)
 	mux.HandleFunc("GET /v1/studio/settings", api.handleStudioSettingsGet)

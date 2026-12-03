@@ -172,6 +172,20 @@ func (s *Service) Search(ctx context.Context, workspaceID, siteID, query string,
 	return s.Repo.SearchPassages(ctx, workspaceID, siteID, vecs[0], topK)
 }
 
+func (s *Service) ListDocuments(ctx context.Context, workspaceID, siteID string) ([]Document, error) {
+	if s.Repo == nil {
+		return nil, fmt.Errorf("library: no repository")
+	}
+	return s.Repo.ListDocuments(ctx, workspaceID, siteID)
+}
+
+func (s *Service) DeleteDocument(ctx context.Context, workspaceID, siteID, documentID string) error {
+	if s.Repo == nil {
+		return fmt.Errorf("library: no repository")
+	}
+	return s.Repo.DeleteDocument(ctx, workspaceID, siteID, documentID)
+}
+
 func (s *Service) ContextBlock(ctx context.Context, workspaceID, siteID, query string) (string, error) {
 	passages, err := s.Search(ctx, workspaceID, siteID, query, 6)
 	if err != nil {

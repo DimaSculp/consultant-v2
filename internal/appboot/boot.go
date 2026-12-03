@@ -72,8 +72,10 @@ func Open(ctx context.Context, cfg config.Config) (*App, error) {
 	}
 	ws := &workspace.Service{Repo: wsRepo}
 	platform := &notify.Platform{
-		TelegramToken: cfg.TelegramToken, MaxToken: cfg.MaxBotToken,
-		MailHost: cfg.MailSMTPHost, MailPort: cfg.MailSMTPPort,
+		TelegramToken:         cfg.TelegramToken,
+		TelegramDefaultChatID: cfg.TelegramDefaultChatID,
+		MaxToken:              cfg.MaxBotToken,
+		MailHost:              cfg.MailSMTPHost, MailPort: cfg.MailSMTPPort,
 		MailUser: cfg.MailSMTPUser, MailPass: cfg.MailSMTPPass, MailFrom: cfg.MailFrom,
 		Settings: wsRepo,
 	}
@@ -102,6 +104,7 @@ func Open(ctx context.Context, cfg config.Config) (*App, error) {
 		Dialogue:      dlg,
 		Inquiry:       inq,
 		Billing:       bill,
+		Allowance:     allow,
 		Installs:      httpapi.NewInstallStore(),
 		InstallSQL:    install.NewSQLStore(db),
 		Studio:        httpapi.NewStudioSettings(),

@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/754studio/consultant-v2/internal/inquiry"
@@ -8,9 +9,9 @@ import (
 
 func TestFormatInquiryMessage(t *testing.T) {
 	msg := FormatInquiryMessage(inquiry.Inquiry{
-		Name: "Ann", Phone: "+7000", Email: "a@b.c", SiteID: "site-1",
+		ID: "inq-1", Name: "Ann", Phone: "+7000", Email: "a@b.c", SiteID: "site-1",
 	})
-	if msg != "Новая заявка: Ann / +7000 / a@b.c (сайт site-1)" {
+	if !strings.Contains(msg, "Ann") || !strings.Contains(msg, "+7000") || !strings.Contains(msg, "inq-1") {
 		t.Fatalf("msg=%q", msg)
 	}
 }

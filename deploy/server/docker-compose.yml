@@ -46,11 +46,16 @@ services:
       REDIS_URL: redis://redis:6379/0
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://46.149.68.193:8080}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://46.149.68.193:3000}
+      # LLM via PC reverse-tunnel (deploy/llm-bridge); falls back to .env if unset
+      LLM_BASE_URL: ${LLM_BASE_URL:-http://172.17.0.1:8787/v1}
+      LLM_API_KEY: ${LLM_API_KEY:-bridge}
       S3_ENDPOINT: ${S3_ENDPOINT:-}
       S3_BUCKET: ${S3_BUCKET:-studio}
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:-}
       S3_SECRET_KEY: ${S3_SECRET_KEY:-}
       S3_USE_PATH_STYLE: "true"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "8080:8080"
     depends_on:
@@ -70,11 +75,15 @@ services:
     environment:
       DATABASE_URL: postgres://studio:${POSTGRES_PASSWORD:-studio}@postgres:5432/studio?sslmode=disable
       REDIS_URL: redis://redis:6379/0
+      LLM_BASE_URL: ${LLM_BASE_URL:-http://172.17.0.1:8787/v1}
+      LLM_API_KEY: ${LLM_API_KEY:-bridge}
       S3_ENDPOINT: ${S3_ENDPOINT:-}
       S3_BUCKET: ${S3_BUCKET:-studio}
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:-}
       S3_SECRET_KEY: ${S3_SECRET_KEY:-}
       S3_USE_PATH_STYLE: "true"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       postgres:
         condition: service_healthy

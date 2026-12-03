@@ -6,6 +6,8 @@ import (
 	"embed"
 	"fmt"
 	"log/slog"
+	"os"
+	"strings"
 	"sync"
 
 	"github.com/754studio/consultant-v2/internal/dialogue"
@@ -20,7 +22,7 @@ const (
 	FixedInstallKey = "ik_754_sales_demo"
 	WorkspaceName   = "754Studio Sales"
 	SiteName        = "754studio.ru"
-	DocTitle        = "754Studio FAQ"
+	DocTitle        = "754Studio Product FAQ"
 )
 
 type Bootstrap struct {
@@ -56,9 +58,7 @@ func (s *Seeder) Ensure(ctx context.Context) (Bootstrap, error) {
 	}
 	rec := install.Record{
 		Key: FixedInstallKey, WorkspaceID: wsID, SiteID: siteID,
-		Title: "754", AllowedOrigin: []string{
-			"http://localhost:3000", "http://127.0.0.1:3000",
-		},
+		Title: "754", AllowedOrigin: defaultAllowedOrigins(),
 	}
 	if err := install.NewSQLStore(s.DB).Put(ctx, rec); err != nil {
 		return Bootstrap{}, err
@@ -66,6 +66,7 @@ func (s *Seeder) Ensure(ctx context.Context) (Bootstrap, error) {
 	if err := s.ensureFAQ(ctx, wsID, siteID); err != nil {
 		slog.Warn("sales faq ingest", "err", err)
 	}
+	s.ensureTelegramNotify(ctx, wsID)
 
 	s.cached = Bootstrap{
 		InstallKey:   FixedInstallKey,
@@ -77,6 +78,35 @@ func (s *Seeder) Ensure(ctx context.Context) (Bootstrap, error) {
 	}
 	s.ready = true
 	return s.cached, nil
+}
+
+func defaultAllowedOrigins() []string {
+	origins := []string{
+		"http://localhost:3000",
+		"http://127.0.0.1:3000",
+		"http://46.149.68.193:3000",
+	}
+	extra := os.Getenv("CORS_ALLOWED_ORIGINS")
+	if extra == "" {
+		extra = os.Getenv("PUBLIC_FRONTEND_ORIGINS")
+	}
+	for _, o := range strings.Split(extra, ",") {
+		o = strings.TrimSpace(o)
+		if o == "" {
+			continue
+		}
+		dup := false
+		for _, existing := range origins {
+			if strings.EqualFold(existing, o) {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			origins = append(origins, o)
+		}
+	}
+	return origins
 }
 
 func (s *Seeder) ensureWorkspaceSite(ctx context.Context) (workspaceID, siteID string, err error) {
@@ -108,18 +138,41 @@ func (s *Seeder) ensureWorkspaceSite(ctx context.Context) (workspaceID, siteID s
 	return workspaceID, siteID, nil
 }
 
+// ensureTelegramNotify пишет telegram_chat_id в notify sales-воркспейса,
+// чтобы заявки с демо-чата снова уходили в Telegram.
+func (s *Seeder) ensureTelegramNotify(ctx context.Context, workspaceID string) {
+	chatID := strings.TrimSpace(os.Getenv("TELEGRAM_DEFAULT_CHAT_ID"))
+	if chatID == "" || s.DB == nil || workspaceID == "" {
+		return
+	}
+	var raw string
+	_ = s.DB.QueryRowContext(ctx, `SELECT notify::text FROM workspaces WHERE id = $1::uuid`, workspaceID).Scan(&raw)
+	if strings.Contains(raw, `"telegram_chat_id"`) && !strings.Contains(raw, `"telegram_chat_id": ""`) && !strings.Contains(raw, `"telegram_chat_id":""`) {
+		return
+	}
+	_, err := s.DB.ExecContext(ctx, `
+		UPDATE workspaces
+		SET notify = COALESCE(notify, '{}'::jsonb) || jsonb_build_object('telegram_chat_id', $2::text),
+		    updated_at = now()
+		WHERE id = $1::uuid`, workspaceID, chatID)
+	if err != nil {
+		slog.Warn("sales telegram notify seed", "err", err)
+		return
+	}
+	slog.Info("sales telegram notify seeded", "workspace_id", workspaceID)
+}
+
 func (s *Seeder) ensureFAQ(ctx context.Context, workspaceID, siteID string) error {
 	if s.Library == nil {
 		return nil
 	}
-	var n int
-	_ = s.DB.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM library_documents
-		WHERE workspace_id = $1::uuid AND site_id = $2::uuid AND title = $3`,
-		workspaceID, siteID, DocTitle).Scan(&n)
-	if n > 0 {
-		return nil
-	}
+	// Убираем устаревшие FAQ (с ЮKassa в тексте), чтобы RAG не смешивал версии.
+	_, _ = s.DB.ExecContext(ctx, `
+		DELETE FROM library_documents
+		WHERE workspace_id = $1::uuid AND site_id = $2::uuid
+		  AND title IN ('754Studio FAQ', $3)`,
+		workspaceID, siteID, DocTitle)
+
 	body, err := faqFS.ReadFile("faq.txt")
 	if err != nil {
 		return err

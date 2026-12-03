@@ -50,6 +50,21 @@ func (r *SQLRepository) UpdateDocumentStatus(ctx context.Context, id, status, er
 	return err
 }
 
+func (r *SQLRepository) DeleteDocument(ctx context.Context, workspaceID, siteID, documentID string) error {
+	res, err := r.DB.ExecContext(ctx, `
+		DELETE FROM library_documents
+		WHERE id = $1::uuid AND workspace_id = $2::uuid AND site_id = $3::uuid`,
+		documentID, workspaceID, siteID)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return fmt.Errorf("document not found")
+	}
+	return nil
+}
+
 func (r *SQLRepository) ListDocuments(ctx context.Context, workspaceID, siteID string) ([]Document, error) {
 	rows, err := r.DB.QueryContext(ctx, `
 		SELECT id::text, workspace_id::text, site_id::text, kind, title, COALESCE(source_uri, ''),

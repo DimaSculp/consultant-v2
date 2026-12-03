@@ -26,7 +26,14 @@ func (a *API) handleCreateLinkCode(w http.ResponseWriter, r *http.Request) {
 	var req linkCodeRequest
 	_ = json.NewDecoder(r.Body).Decode(&req)
 	if req.Channel == "" {
-		req.Channel = "max"
+		req.Channel = "telegram"
+	}
+	req.Channel = strings.ToLower(strings.TrimSpace(req.Channel))
+	switch req.Channel {
+	case "telegram", "max":
+	default:
+		writeError(w, http.StatusBadRequest, "channel must be telegram or max")
+		return
 	}
 	code, err := a.LinkCodes.Create(r.Context(), member.WorkspaceID, req.Channel, 30*time.Minute)
 	if err != nil {

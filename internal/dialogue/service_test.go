@@ -59,8 +59,11 @@ func TestBuildMessagesRussianDefaults(t *testing.T) {
 	if !strings.Contains(sys, "ТОЛЬКО на русском") {
 		t.Fatalf("missing russian guardrail: %q", sys)
 	}
-	if !strings.Contains(sys, DefaultSystemPrompt[:40]) {
-		t.Fatalf("missing default persona: %q", sys)
+	if !strings.Contains(sys, ProductCore[:40]) {
+		t.Fatalf("missing product core: %q", sys)
+	}
+	if !strings.Contains(sys, "Markdown") {
+		t.Fatalf("missing markdown allowance: %q", sys)
 	}
 	if strings.Contains(sys, "Answer ONLY") || strings.Contains(sys, "Context:") {
 		t.Fatalf("english prompt leaked: %q", sys)

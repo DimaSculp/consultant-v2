@@ -65,6 +65,24 @@ func (r *MemoryRepository) ListDocuments(_ context.Context, workspaceID, siteID 
 	return out, nil
 }
 
+func (r *MemoryRepository) DeleteDocument(_ context.Context, workspaceID, siteID, documentID string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	d, ok := r.documents[documentID]
+	if !ok || d.WorkspaceID != workspaceID || d.SiteID != siteID {
+		return fmt.Errorf("document not found")
+	}
+	delete(r.documents, documentID)
+	filtered := r.passages[:0]
+	for _, p := range r.passages {
+		if p.DocumentID != documentID {
+			filtered = append(filtered, p)
+		}
+	}
+	r.passages = filtered
+	return nil
+}
+
 func (r *MemoryRepository) ReplacePassages(_ context.Context, documentID string, passages []Passage) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()

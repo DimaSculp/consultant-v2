@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 
@@ -45,6 +46,7 @@ func (s *InstallStore) Get(key string) (InstallRecord, bool) {
 type turnRequest struct {
 	Message  string `json:"message"`
 	ThreadID string `json:"thread_id"`
+	Style    string `json:"style"` // formal | street
 }
 
 func (a *API) handleInstallConfig(w http.ResponseWriter, r *http.Request) {
@@ -57,12 +59,14 @@ func (a *API) handleInstallConfig(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "origin not allowed")
 		return
 	}
+	style := dialogue.NormalizeStyle(r.URL.Query().Get("style"))
 	writeJSON(w, http.StatusOK, map[string]any{
 		"title":         "754",
 		"site_id":       rec.SiteID,
 		"bot_name":      dialogue.AssistantName,
-		"welcome":       dialogue.DefaultWelcome,
-		"starter_chips": dialogue.DefaultStarterChips,
+		"welcome":       dialogue.WelcomeForStyle(style),
+		"starter_chips": dialogue.StarterChipsForStyle(style),
+		"style":         style,
 		"mode":          "sales",
 	})
 }
@@ -78,9 +82,21 @@ func (a *API) handleSalesBootstrap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.Installs != nil {
+		origins := []string{
+			"http://localhost:3000",
+			"http://127.0.0.1:3000",
+			"http://46.149.68.193:3000",
+		}
+		if extra := strings.TrimSpace(os.Getenv("CORS_ALLOWED_ORIGINS")); extra != "" {
+			for _, o := range strings.Split(extra, ",") {
+				if o = strings.TrimSpace(o); o != "" {
+					origins = append(origins, o)
+				}
+			}
+		}
 		a.Installs.Put(InstallRecord{
 			Key: boot.InstallKey, SiteID: boot.SiteID, Title: boot.Title,
-			AllowedOrigin: []string{"http://localhost:3000", "http://127.0.0.1:3000"},
+			AllowedOrigin: origins,
 		})
 	}
 	writeJSON(w, http.StatusOK, boot)
@@ -127,7 +143,7 @@ func (a *API) handleInstallTurn(w http.ResponseWriter, r *http.Request) {
 	}
 	reply, err := a.Dialogue.Reply(r.Context(), dialogue.Thread{
 		ID: threadID, WorkspaceID: rec.WorkspaceID, SiteID: rec.SiteID,
-	}, dialogue.DefaultPersona(), history, req.Message)
+	}, dialogue.PersonaForStyle(req.Style), history, req.Message)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
