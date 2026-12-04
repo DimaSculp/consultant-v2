@@ -253,7 +253,8 @@ func (s *Seeder) ensureDemoStoreLocked(ctx context.Context, workspaceID string) 
 	s.ensureDemoKnowledge(ctx, workspaceID, siteID)
 	return Bootstrap{
 		InstallKey:   DemoStoreInstallKey,
-		Welcome:      "Здравствуйте! Я консультант DIY Pro — подберу инструмент и оформлю счёт в чате.",
+		Welcome: "Здравствуйте! Я консультант магазина **DIY Pro**.\n\n" +
+			"Помогу подобрать инструмент под задачу и бюджет, сравню варианты, подскажу аналоги если чего-то нет в наличии, соберу корзину и оформлю **счёт в чате**. Чем могу помочь?",
 		StarterChips: []string{"Нужен перфоратор", "Что есть до 5000 ₽?", "Показать корзину", "Условия доставки"},
 		BotName:      "DIY Pro",
 		SiteID:       siteID,
