@@ -6,12 +6,14 @@ import (
 	"strings"
 
 	"github.com/754studio/consultant-v2/internal/allowance"
+	"github.com/754studio/consultant-v2/internal/commerce"
 	"github.com/754studio/consultant-v2/internal/library"
 	"github.com/754studio/consultant-v2/internal/llm"
 )
 
 type ChatLLM interface {
 	Chat(ctx context.Context, messages []llm.ChatMessage) (llm.ChatResult, error)
+	ChatWithTools(ctx context.Context, messages []llm.ChatMessage, tools []llm.ToolDef) (llm.ChatResult, error)
 }
 
 type Persona struct {
@@ -37,34 +39,40 @@ type Turn struct {
 
 // AgentCard — карточка для виджета (совместима с 754studio-web AgentCard).
 type AgentCard struct {
-	Type          string         `json:"type"`
-	Title         string         `json:"title,omitempty"`
-	Amount        string         `json:"amount,omitempty"`
-	URL           string         `json:"url,omitempty"`
-	Label         string         `json:"label,omitempty"`
-	Description   string         `json:"description,omitempty"`
-	ConfirmLabel  string         `json:"confirm_label,omitempty"`
-	CancelLabel   string         `json:"cancel_label,omitempty"`
-	Items         []any          `json:"items,omitempty"`
-	Total         string         `json:"total,omitempty"`
-	ChipItems     []string       `json:"-"`
+	Type         string `json:"type"`
+	Title        string `json:"title,omitempty"`
+	Amount       string `json:"amount,omitempty"`
+	URL          string `json:"url,omitempty"`
+	Label        string `json:"label,omitempty"`
+	Description  string `json:"description,omitempty"`
+	ConfirmLabel string `json:"confirm_label,omitempty"`
+	CancelLabel  string `json:"cancel_label,omitempty"`
+	Items        []any  `json:"items,omitempty"`
+	Total        string `json:"total,omitempty"`
+	OrderID      string `json:"order_id,omitempty"`
+	Status       string `json:"status,omitempty"`
+	ChipItems    []string `json:"-"`
 }
 
 type Reply struct {
-	Content   string
-	OfferLead bool
-	Model     string
-	TokensIn  int
-	TokensOut int
-	Cards     []AgentCard
+	Content     string
+	OfferLead   bool
+	Model       string
+	TokensIn    int
+	TokensOut   int
+	Cards       []AgentCard
+	AgentStatus string
 }
 
 type Service struct {
 	Library   *library.Service
 	LLM       ChatLLM
 	Allowance *allowance.Service
+	Commerce  *commerce.Service
 	Guardrail string
 }
+
+const maxToolIters = 5
 
 func (s *Service) Reply(ctx context.Context, thread Thread, persona Persona, history []Turn, userText string) (Reply, error) {
 	userText = strings.TrimSpace(userText)
@@ -77,34 +85,93 @@ func (s *Service) Reply(ctx context.Context, thread Thread, persona Persona, his
 		return Reply{Content: text, OfferLead: true}, nil
 	}
 	ragQuery := retrievalQuery(userText, history)
-	contextBlock, err := s.Library.ContextBlock(ctx, thread.WorkspaceID, thread.SiteID, ragQuery)
-	if err != nil {
-		return Reply{}, err
+	contextBlock := ""
+	if s.Library != nil {
+		var err error
+		contextBlock, err = s.Library.ContextBlock(ctx, thread.WorkspaceID, thread.SiteID, ragQuery)
+		if err != nil {
+			return Reply{}, err
+		}
 	}
-	if strings.TrimSpace(contextBlock) == "" && len(history) == 0 {
+	if strings.TrimSpace(contextBlock) == "" && len(history) == 0 && s.Commerce == nil {
 		text := "По этому вопросу точных данных в базе нет. Могу уточнить у менеджера — оставьте контакт в Telegram или телефон."
 		return Reply{Content: text, OfferLead: true}, nil
 	}
+
 	msgs := s.buildMessages(persona, history, userText, contextBlock)
-	res, err := s.LLM.Chat(ctx, msgs)
-	if err != nil {
-		return Reply{}, err
+	tools := commerceTools()
+	if s.Commerce == nil {
+		tools = nil
 	}
+
+	var (
+		cards       []AgentCard
+		lastStage   string
+		totalIn     int
+		totalOut    int
+		model       string
+		finalContent string
+	)
+
+	for iter := 0; iter < maxToolIters; iter++ {
+		var res llm.ChatResult
+		var err error
+		if len(tools) > 0 {
+			res, err = s.LLM.ChatWithTools(ctx, msgs, tools)
+		} else {
+			res, err = s.LLM.Chat(ctx, msgs)
+		}
+		if err != nil {
+			return Reply{}, err
+		}
+		totalIn += res.TokensIn
+		totalOut += res.TokensOut
+		if res.Model != "" {
+			model = res.Model
+		}
+		if len(res.ToolCalls) == 0 {
+			finalContent = res.Content
+			break
+		}
+		msgs = append(msgs, llm.ChatMessage{
+			Role:      "assistant",
+			Content:   res.Content,
+			ToolCalls: res.ToolCalls,
+		})
+		for _, call := range res.ToolCalls {
+			tr := s.runTool(ctx, thread, call)
+			lastStage = tr.Stage
+			mergeCards(&cards, tr.Cards)
+			msgs = append(msgs, llm.ChatMessage{
+				Role:       "tool",
+				ToolCallID: call.ID,
+				Name:       call.Function.Name,
+				Content:    tr.JSON,
+			})
+		}
+		if iter == maxToolIters-1 {
+			finalContent = res.Content
+			if strings.TrimSpace(finalContent) == "" {
+				finalContent = "Готово. Смотрите карточку ниже."
+			}
+		}
+	}
+
 	if s.Allowance != nil {
-		s.Allowance.RecordReply(ctx, thread.WorkspaceID, thread.SiteID, res.Model, res.TokensIn, res.TokensOut)
+		s.Allowance.RecordReply(ctx, thread.WorkspaceID, thread.SiteID, model, totalIn, totalOut)
 	}
-	reply := Reply{
-		Content:   res.Content,
-		OfferLead: shouldOfferLead(persona, history, userText),
-		Model:     res.Model,
-		TokensIn:  res.TokensIn,
-		TokensOut: res.TokensOut,
+	if strings.TrimSpace(finalContent) == "" && len(cards) > 0 {
+		finalContent = "Готово — детали в карточке."
 	}
-	if card, ok := MockPaymentCardForMessage(userText); ok {
-		reply.Cards = []AgentCard{card}
-		reply.OfferLead = true
-	}
-	return reply, nil
+	return Reply{
+		Content:     finalContent,
+		OfferLead:   shouldOfferLead(persona, history, userText),
+		Model:       model,
+		TokensIn:    totalIn,
+		TokensOut:   totalOut,
+		Cards:       cards,
+		AgentStatus: toolStageLabel(lastStage),
+	}, nil
 }
 
 func (s *Service) buildMessages(persona Persona, history []Turn, userText, contextBlock string) []llm.ChatMessage {
@@ -130,11 +197,12 @@ func (s *Service) buildMessages(persona Persona, history []Turn, userText, conte
 	}
 	b.WriteString("\n\n")
 	b.WriteString(guard)
+	b.WriteString("\n\nКоммерция: для подбора и покупки товаров используй инструменты search_catalog / cart_* / create_checkout / check_payment_status. Не выдумывай цены и остатки. Перед create_checkout обязательно запроси email или телефон покупателя для чека 54-ФЗ. Параметр amount/price в create_checkout передавать нельзя — сумма считается на сервере.")
 	if strings.TrimSpace(contextBlock) != "" {
 		b.WriteString("\n\nБаза знаний:\n")
 		b.WriteString(contextBlock)
 	} else {
-		b.WriteString("\n\nБаза знаний: (для этой реплики точных фрагментов нет — опирайся на историю диалога и не начинай разговор заново).")
+		b.WriteString("\n\nБаза знаний: (для этой реплики точных фрагментов нет — опирайся на историю диалога, каталог через инструменты и не начинай разговор заново).")
 	}
 
 	msgs := []llm.ChatMessage{{Role: "system", Content: strings.TrimSpace(b.String())}}
@@ -207,32 +275,4 @@ func shouldOfferLead(persona Persona, history []Turn, userText string) bool {
 		}
 	}
 	return false
-}
-
-// MockPaymentCardForMessage — демо-счёт в чате для Бизнес/Про (без живого провайдера).
-func MockPaymentCardForMessage(userText string) (AgentCard, bool) {
-	low := strings.ToLower(userText)
-	wantsPay := strings.Contains(low, "оплат") || strings.Contains(low, "счёт") ||
-		strings.Contains(low, "счет") || strings.Contains(low, "квитан") ||
-		strings.Contains(low, "купить") || strings.Contains(low, "оформить")
-	if !wantsPay {
-		return AgentCard{}, false
-	}
-	// Старт — без карточки оплаты.
-	if strings.Contains(low, "старт") && !strings.Contains(low, "бизнес") && !strings.Contains(low, "про") {
-		return AgentCard{}, false
-	}
-	amount := "5 000 ₽"
-	title := "Тариф «Бизнес» — 1 месяц"
-	if strings.Contains(low, "про") || strings.Contains(low, "10000") || strings.Contains(low, "10 000") {
-		amount = "10 000 ₽"
-		title = "Тариф «Про» — 1 месяц"
-	}
-	return AgentCard{
-		Type:   "payment_link",
-		Title:  title,
-		Amount: amount,
-		URL:    "#mock-pay",
-		Label:  "Оплатить (демо)",
-	}, true
 }

@@ -5,18 +5,53 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
 )
 
+type ToolCallFunction struct {
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+}
+
+type ToolCall struct {
+	ID       string           `json:"id"`
+	Type     string           `json:"type"`
+	Function ToolCallFunction `json:"function"`
+}
+
 type ChatMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role       string     `json:"role"`
+	Content    string     `json:"content,omitempty"`
+	Name       string     `json:"name,omitempty"`
+	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
+	ToolCallID string     `json:"tool_call_id,omitempty"`
+}
+
+type ToolParameters map[string]any
+
+type ToolDef struct {
+	Type     string `json:"type"` // "function"
+	Function struct {
+		Name        string         `json:"name"`
+		Description string         `json:"description"`
+		Parameters  ToolParameters `json:"parameters"`
+	} `json:"function"`
+}
+
+func FunctionTool(name, description string, parameters ToolParameters) ToolDef {
+	t := ToolDef{Type: "function"}
+	t.Function.Name = name
+	t.Function.Description = description
+	t.Function.Parameters = parameters
+	return t
 }
 
 type ChatResult struct {
 	Content   string
+	ToolCalls []ToolCall
 	Model     string
 	TokensIn  int
 	TokensOut int
@@ -38,15 +73,28 @@ func (c *Client) httpClient() *http.Client {
 }
 
 func (c *Client) Chat(ctx context.Context, messages []ChatMessage) (ChatResult, error) {
+	return c.ChatWithTools(ctx, messages, nil)
+}
+
+func (c *Client) ChatWithTools(ctx context.Context, messages []ChatMessage, tools []ToolDef) (ChatResult, error) {
 	model := c.ChatModel
 	if model == "" {
 		model = "gpt-5.6-luna"
 	}
 	payload := map[string]any{"model": model, "messages": messages}
+	if len(tools) > 0 {
+		payload["tools"] = tools
+		payload["tool_choice"] = "auto"
+	}
 	var resp struct {
 		Model   string `json:"model"`
 		Choices []struct {
-			Message ChatMessage `json:"message"`
+			Message struct {
+				Role      string     `json:"role"`
+				Content   *string    `json:"content"`
+				ToolCalls []ToolCall `json:"tool_calls"`
+			} `json:"message"`
+			FinishReason string `json:"finish_reason"`
 		} `json:"choices"`
 		Usage struct {
 			PromptTokens     int `json:"prompt_tokens"`
@@ -59,8 +107,14 @@ func (c *Client) Chat(ctx context.Context, messages []ChatMessage) (ChatResult, 
 	if len(resp.Choices) == 0 {
 		return ChatResult{}, fmt.Errorf("llm: empty choices")
 	}
+	msg := resp.Choices[0].Message
+	content := ""
+	if msg.Content != nil {
+		content = *msg.Content
+	}
 	return ChatResult{
-		Content:   resp.Choices[0].Message.Content,
+		Content:   content,
+		ToolCalls: msg.ToolCalls,
 		Model:     resp.Model,
 		TokensIn:  resp.Usage.PromptTokens,
 		TokensOut: resp.Usage.CompletionTokens,
@@ -107,10 +161,18 @@ func (c *Client) post(ctx context.Context, path string, payload any, out any) er
 		return err
 	}
 	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode >= 300 {
-		return fmt.Errorf("llm: status %d", resp.StatusCode)
+		msg := strings.TrimSpace(string(raw))
+		if len(msg) > 400 {
+			msg = msg[:400]
+		}
+		return fmt.Errorf("llm: status %d: %s", resp.StatusCode, msg)
 	}
-	return json.NewDecoder(resp.Body).Decode(out)
+	if err := json.Unmarshal(raw, out); err != nil {
+		return err
+	}
+	return nil
 }
 
 // FakeChat returns a fixed grounded/un-grounded reply for tests.
@@ -119,5 +181,9 @@ type FakeChat struct {
 }
 
 func (f FakeChat) Chat(_ context.Context, _ []ChatMessage) (ChatResult, error) {
+	return ChatResult{Content: f.Reply, Model: "fake", TokensIn: 10, TokensOut: 20}, nil
+}
+
+func (f FakeChat) ChatWithTools(_ context.Context, _ []ChatMessage, _ []ToolDef) (ChatResult, error) {
 	return ChatResult{Content: f.Reply, Model: "fake", TokensIn: 10, TokensOut: 20}, nil
 }

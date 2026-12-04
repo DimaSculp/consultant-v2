@@ -122,6 +122,9 @@ type updateSiteRequest struct {
 	Name           string   `json:"name"`
 	Title          string   `json:"title"`
 	AllowedOrigins []string `json:"allowed_origins"`
+	SystemPrompt   *string  `json:"system_prompt"`
+	Tone           *string  `json:"tone"`
+	TargetAction   *string  `json:"target_action"`
 }
 
 func (a *API) handleUpdateSite(w http.ResponseWriter, r *http.Request) {
@@ -161,6 +164,23 @@ func (a *API) handleUpdateSite(w http.ResponseWriter, r *http.Request) {
 		_, _ = a.DB.ExecContext(r.Context(), `
 			UPDATE sites SET name = $3, updated_at = now()
 			WHERE id = $1::uuid AND workspace_id = $2::uuid`, siteID, member.WorkspaceID, req.Name)
+	}
+	if req.SystemPrompt != nil || req.Tone != nil || req.TargetAction != nil {
+		curFull, _ := a.InstallSQL.GetSite(r.Context(), member.WorkspaceID, siteID)
+		prompt, tone, action := curFull.SystemPrompt, curFull.Tone, curFull.TargetAction
+		if req.SystemPrompt != nil {
+			prompt = *req.SystemPrompt
+		}
+		if req.Tone != nil {
+			tone = *req.Tone
+		}
+		if req.TargetAction != nil {
+			action = *req.TargetAction
+		}
+		if err := a.InstallSQL.UpdatePersona(r.Context(), member.WorkspaceID, siteID, prompt, tone, action); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 	}
 	site, _ := a.InstallSQL.GetSite(r.Context(), member.WorkspaceID, siteID)
 	writeJSON(w, http.StatusOK, site)

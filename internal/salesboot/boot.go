@@ -13,16 +13,20 @@ import (
 	"github.com/754studio/consultant-v2/internal/dialogue"
 	"github.com/754studio/consultant-v2/internal/install"
 	"github.com/754studio/consultant-v2/internal/library"
+	"golang.org/x/crypto/bcrypt"
 )
 
 //go:embed faq.txt
 var faqFS embed.FS
 
 const (
-	FixedInstallKey = "ik_754_sales_demo"
-	WorkspaceName   = "754Studio Sales"
-	SiteName        = "754studio.ru"
-	DocTitle        = "754Studio Product FAQ"
+	FixedInstallKey     = "ik_754_sales_demo"
+	DemoStoreInstallKey = "ik_754_demo_store"
+	WorkspaceName       = "754Studio Sales"
+	SiteName            = "754studio.ru"
+	DemoStoreSiteName   = "Demo Store DIY"
+	DocTitle            = "754Studio Product FAQ"
+	DemoStoreDocTitle   = "Demo Store FAQ"
 )
 
 type Bootstrap struct {
@@ -31,6 +35,7 @@ type Bootstrap struct {
 	StarterChips []string `json:"starter_chips"`
 	BotName      string   `json:"bot_name"`
 	SiteID       string   `json:"site_id,omitempty"`
+	WorkspaceID  string   `json:"workspace_id,omitempty"`
 	Title        string   `json:"title,omitempty"`
 }
 
@@ -67,6 +72,7 @@ func (s *Seeder) Ensure(ctx context.Context) (Bootstrap, error) {
 		slog.Warn("sales faq ingest", "err", err)
 	}
 	s.ensureTelegramNotify(ctx, wsID)
+	s.ensureDemoOwner(ctx, wsID)
 
 	s.cached = Bootstrap{
 		InstallKey:   FixedInstallKey,
@@ -74,10 +80,26 @@ func (s *Seeder) Ensure(ctx context.Context) (Bootstrap, error) {
 		StarterChips: append([]string(nil), dialogue.DefaultStarterChips...),
 		BotName:      dialogue.AssistantName,
 		SiteID:       siteID,
+		WorkspaceID:  wsID,
 		Title:        "754",
 	}
 	s.ready = true
+	_, _ = s.ensureDemoStoreLocked(ctx, wsID)
 	return s.cached, nil
+}
+
+// EnsureDemoStore returns bootstrap for /demo-store (products + install key).
+func (s *Seeder) EnsureDemoStore(ctx context.Context) (Bootstrap, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.DB == nil {
+		return Bootstrap{}, fmt.Errorf("database unavailable")
+	}
+	wsID, _, err := s.ensureWorkspaceSite(ctx)
+	if err != nil {
+		return Bootstrap{}, err
+	}
+	return s.ensureDemoStoreLocked(ctx, wsID)
 }
 
 func defaultAllowedOrigins() []string {
@@ -181,4 +203,130 @@ func (s *Seeder) ensureFAQ(ctx context.Context, workspaceID, siteID string) erro
 		WorkspaceID: workspaceID, SiteID: siteID, Title: DocTitle, Content: string(body),
 	})
 	return err
+}
+
+func (s *Seeder) ensureDemoStoreLocked(ctx context.Context, workspaceID string) (Bootstrap, error) {
+	var siteID string
+	err := s.DB.QueryRowContext(ctx, `
+		SELECT k.site_id::text FROM install_keys k
+		WHERE k.public_key = $1 LIMIT 1`, DemoStoreInstallKey).Scan(&siteID)
+	if err != nil {
+		siteID, err = install.CreateSite(ctx, s.DB, workspaceID, DemoStoreSiteName)
+		if err != nil {
+			return Bootstrap{}, err
+		}
+		_, _ = s.DB.ExecContext(ctx, `
+			UPDATE site_personas SET
+				system_prompt = $3,
+				tone = $4,
+				target_action = 'purchase',
+				updated_at = now()
+			WHERE workspace_id = $1::uuid AND site_id = $2::uuid`,
+			workspaceID, siteID,
+			`Ты — консультант демо-магазина строительных инструментов «DIY Pro».
+Помогай подобрать товар по задаче и бюджету, сравнивай позиции, предлагай аналоги если нет в наличии.
+Цены и остатки бери только через инструменты каталога/корзины. Перед выставлением счёта спроси email или телефон для чека.
+Не называй платёжных провайдеров — говори «счёт / оплата в чате». Язык: русский.`,
+			`СТИЛЬ: деловой, коротко, по делу. Обращение на «вы».`)
+	}
+	rec := install.Record{
+		Key: DemoStoreInstallKey, WorkspaceID: workspaceID, SiteID: siteID,
+		Title: "DIY Pro", AllowedOrigin: defaultAllowedOrigins(),
+	}
+	if err := install.NewSQLStore(s.DB).Put(ctx, rec); err != nil {
+		return Bootstrap{}, err
+	}
+	s.seedDemoProducts(ctx, workspaceID, siteID)
+	s.ensureDemoFAQ(ctx, workspaceID, siteID)
+	return Bootstrap{
+		InstallKey:   DemoStoreInstallKey,
+		Welcome:      "Здравствуйте! Я консультант DIY Pro — подберу инструмент и оформлю счёт в чате.",
+		StarterChips: []string{"Нужен перфоратор", "Что есть до 5000 ₽?", "Показать корзину", "Условия доставки"},
+		BotName:      "DIY Pro",
+		SiteID:       siteID,
+		WorkspaceID:  workspaceID,
+		Title:        "DIY Pro",
+	}, nil
+}
+
+// ensureDemoOwner — логин для кабинета demo-store: demo@754.studio / demo12345
+func (s *Seeder) ensureDemoOwner(ctx context.Context, workspaceID string) {
+	const email = "demo@754.studio"
+	var n int
+	_ = s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM members WHERE email = $1`, email).Scan(&n)
+	if n > 0 {
+		return
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte("demo12345"), bcrypt.DefaultCost)
+	if err != nil {
+		slog.Warn("demo owner hash", "err", err)
+		return
+	}
+	_, err = s.DB.ExecContext(ctx, `
+		INSERT INTO members (workspace_id, email, password_hash, role, is_studio_admin)
+		VALUES ($1::uuid, $2, $3, 'owner', true)`, workspaceID, email, string(hash))
+	if err != nil {
+		slog.Warn("demo owner seed", "err", err)
+		return
+	}
+	slog.Info("demo cabinet owner seeded", "email", email)
+}
+
+func (s *Seeder) ensureDemoFAQ(ctx context.Context, workspaceID, siteID string) {
+	if s.Library == nil {
+		return
+	}
+	var n int
+	_ = s.DB.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM library_documents
+		WHERE workspace_id = $1::uuid AND site_id = $2::uuid AND title = $3`,
+		workspaceID, siteID, DemoStoreDocTitle).Scan(&n)
+	if n > 0 {
+		return
+	}
+	body := `Доставка по городу 1–2 дня, по РФ — СДЭК от 3 дней.
+Самовывоз со склада Бутово бесплатно.
+Гарантия на электроинструмент — 12 месяцев.
+Оплата в чате: консультант соберёт корзину и выставит счёт; для чека нужен email или телефон.
+Возврат в течение 14 дней при сохранении товарного вида.`
+	_, err := s.Library.IngestText(ctx, library.IngestFileInput{
+		WorkspaceID: workspaceID, SiteID: siteID, Title: DemoStoreDocTitle, Content: body,
+	})
+	if err != nil {
+		slog.Warn("demo store faq", "err", err)
+	}
+}
+
+type seedSKU struct {
+	SKU, Title, Desc, Category string
+	PriceRub, Stock            int
+}
+
+func (s *Seeder) seedDemoProducts(ctx context.Context, workspaceID, siteID string) {
+	items := []seedSKU{
+		{"PR-2400", "Перфоратор Bosch GBH 2-26", "SDS-plus, 800 Вт, кейс", "перфораторы", 12990, 8},
+		{"PR-1100", "Перфоратор Makita HR2470", "2.4 Дж, 780 Вт", "перфораторы", 9990, 5},
+		{"DR-18V", "Шуруповёрт Dewalt DCD791", "18V XR, безщёточный", "шуруповёрты", 14990, 12},
+		{"DR-12V", "Шуруповёрт Bosch GSR 12V-35", "компактный 12V", "шуруповёрты", 7990, 0},
+		{"AG-125", "УШМ Metabo W 850-125", "125 мм, 850 Вт", "болгарки", 5490, 15},
+		{"AG-230", "УШМ Bosch GWS 22-230", "230 мм, 2200 Вт", "болгарки", 8990, 4},
+		{"LS-5M", "Лазерный уровень Condtrol Neo", "3 линии, штатив", "измерение", 6490, 7},
+		{"RL-5M", "Рулетка Stanley FatMax 8м", "магнитный крюк", "измерение", 1290, 40},
+		{"DK-125", "Диск алмазный 125 мм", "по бетону/кирпичу", "расходники", 890, 50},
+		{"BT-SDS", "Буры SDS-plus набор 7 шт", "5–12 мм", "расходники", 1590, 25},
+		{"GL-PRO", "Перчатки спилковые XL", "усиленная ладонь", "СИЗ", 390, 100},
+		{"GL-CUT", "Очки защитные прозрачные", "антицарапины", "СИЗ", 290, 0},
+	}
+	for _, it := range items {
+		_, err := s.DB.ExecContext(ctx, `
+			INSERT INTO products (workspace_id, site_id, sku, title, description, category, price_kopeks, stock, vat_code)
+			VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, 1)
+			ON CONFLICT (site_id, sku) DO UPDATE SET
+				title = EXCLUDED.title, description = EXCLUDED.description, category = EXCLUDED.category,
+				price_kopeks = EXCLUDED.price_kopeks, stock = EXCLUDED.stock, updated_at = now()`,
+			workspaceID, siteID, it.SKU, it.Title, it.Desc, it.Category, it.PriceRub*100, it.Stock)
+		if err != nil {
+			slog.Warn("seed product", "sku", it.SKU, "err", err)
+		}
+	}
 }

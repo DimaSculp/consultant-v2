@@ -71,6 +71,9 @@ type SiteSummary struct {
 	InstallKey     string   `json:"install_key,omitempty"`
 	AllowedOrigins []string `json:"allowed_origins"`
 	CreatedAt      string   `json:"created_at,omitempty"`
+	SystemPrompt   string   `json:"system_prompt,omitempty"`
+	Tone           string   `json:"tone,omitempty"`
+	TargetAction   string   `json:"target_action,omitempty"`
 }
 
 func (s *SQLStore) ListSites(ctx context.Context, workspaceID string) ([]SiteSummary, error) {
@@ -117,16 +120,20 @@ func (s *SQLStore) GetSite(ctx context.Context, workspaceID, siteID string) (Sit
 		       COALESCE(c.title, 'Консультант'),
 		       COALESCE(k.public_key, ''),
 		       COALESCE(c.allowed_origins, '[]'::jsonb),
-		       s.created_at::text
+		       s.created_at::text,
+		       COALESCE(p.system_prompt, ''),
+		       COALESCE(p.tone, ''),
+		       COALESCE(p.target_action, 'inquiry')
 		FROM sites s
 		LEFT JOIN install_configs c ON c.site_id = s.id
+		LEFT JOIN site_personas p ON p.site_id = s.id
 		LEFT JOIN LATERAL (
 			SELECT public_key FROM install_keys
 			WHERE site_id = s.id AND status = 'active'
 			ORDER BY created_at DESC LIMIT 1
 		) k ON true
 		WHERE s.workspace_id = $1::uuid AND s.id = $2::uuid`, workspaceID, siteID,
-	).Scan(&it.SiteID, &it.Name, &it.Title, &it.InstallKey, &origins, &it.CreatedAt)
+	).Scan(&it.SiteID, &it.Name, &it.Title, &it.InstallKey, &origins, &it.CreatedAt, &it.SystemPrompt, &it.Tone, &it.TargetAction)
 	if err != nil {
 		return SiteSummary{}, err
 	}
@@ -135,6 +142,33 @@ func (s *SQLStore) GetSite(ctx context.Context, workspaceID, siteID string) (Sit
 		it.AllowedOrigins = []string{}
 	}
 	return it, nil
+}
+
+// LoadPersona returns site_personas for install turns.
+func LoadPersona(ctx context.Context, db *sql.DB, workspaceID, siteID string) (systemPrompt, tone, targetAction string, err error) {
+	err = db.QueryRowContext(ctx, `
+		SELECT COALESCE(system_prompt, ''), COALESCE(tone, ''), COALESCE(target_action, 'inquiry')
+		FROM site_personas
+		WHERE workspace_id = $1::uuid AND site_id = $2::uuid`, workspaceID, siteID,
+	).Scan(&systemPrompt, &tone, &targetAction)
+	return
+}
+
+func (s *SQLStore) UpdatePersona(ctx context.Context, workspaceID, siteID, systemPrompt, tone, targetAction string) error {
+	if targetAction == "" {
+		targetAction = "inquiry"
+	}
+	_, err := s.DB.ExecContext(ctx, `
+		INSERT INTO site_personas (workspace_id, site_id, system_prompt, target_action, tone)
+		VALUES ($1::uuid, $2::uuid, $3, $4, $5)
+		ON CONFLICT (site_id) DO UPDATE SET
+			system_prompt = COALESCE(NULLIF(EXCLUDED.system_prompt, ''), site_personas.system_prompt),
+			tone = COALESCE(NULLIF(EXCLUDED.tone, ''), site_personas.tone),
+			target_action = EXCLUDED.target_action,
+			updated_at = now()
+		WHERE site_personas.workspace_id = $1::uuid`,
+		workspaceID, siteID, systemPrompt, targetAction, tone)
+	return err
 }
 
 func (s *SQLStore) UpdateSiteConfig(ctx context.Context, workspaceID, siteID, title string, origins []string) error {

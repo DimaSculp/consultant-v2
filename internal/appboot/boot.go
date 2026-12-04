@@ -8,6 +8,8 @@ import (
 
 	"github.com/754studio/consultant-v2/internal/allowance"
 	"github.com/754studio/consultant-v2/internal/billing"
+	"github.com/754studio/consultant-v2/internal/checkout"
+	"github.com/754studio/consultant-v2/internal/commerce"
 	"github.com/754studio/consultant-v2/internal/config"
 	"github.com/754studio/consultant-v2/internal/dialogue"
 	"github.com/754studio/consultant-v2/internal/httpapi"
@@ -92,7 +94,15 @@ func Open(ctx context.Context, cfg config.Config) (*App, error) {
 	}
 
 	allow := &allowance.Service{DB: db}
-	dlg := &dialogue.Service{Library: lib, LLM: chat, Allowance: allow}
+
+	// Hackathon day: replace StubCheckoutProvider with MCPYooKassaProvider here.
+	stubPay := checkout.NewStubCheckoutProvider(cfg.PublicBaseURL)
+	var payProvider checkout.CheckoutProvider = stubPay
+	commerceSvc := &commerce.Service{
+		Repo: commerce.NewRepository(db), Checkout: payProvider,
+	}
+
+	dlg := &dialogue.Service{Library: lib, LLM: chat, Allowance: allow, Commerce: commerceSvc}
 
 	sales := &salesboot.Seeder{DB: db, Library: lib}
 	if _, err := sales.Ensure(ctx); err != nil {
@@ -113,6 +123,8 @@ func Open(ctx context.Context, cfg config.Config) (*App, error) {
 		MaxToken:      cfg.MaxBotToken,
 		TelegramToken: cfg.TelegramToken,
 		Library:       lib,
+		Commerce:      commerceSvc,
+		CheckoutStub:  stubPay,
 		Sales:         sales,
 	}
 

@@ -7,6 +7,8 @@ import (
 
 	"github.com/754studio/consultant-v2/internal/allowance"
 	"github.com/754studio/consultant-v2/internal/billing"
+	"github.com/754studio/consultant-v2/internal/checkout"
+	"github.com/754studio/consultant-v2/internal/commerce"
 	"github.com/754studio/consultant-v2/internal/dialogue"
 	"github.com/754studio/consultant-v2/internal/inquiry"
 	"github.com/754studio/consultant-v2/internal/install"
@@ -27,6 +29,8 @@ type API struct {
 	InstallSQL    *install.SQLStore
 	Studio        *StudioSettings
 	Library       *library.Service
+	Commerce      *commerce.Service
+	CheckoutStub  *checkout.StubCheckoutProvider // demo succeed; nil if MCP provider used
 	DB            *sql.DB
 	LinkCodes     *notify.LinkCodeStore
 	MaxToken      string
@@ -75,10 +79,14 @@ func NewMux(api *API) *http.ServeMux {
 	mux.HandleFunc("POST /v1/notify/telegram/webhook", api.handleTelegramWebhook)
 
 	mux.HandleFunc("GET /v1/public/754/bootstrap", api.handleSalesBootstrap)
+	mux.HandleFunc("GET /v1/public/demo-store/bootstrap", api.handleDemoStoreBootstrap)
 	mux.HandleFunc("GET /v1/installs/{installKey}/config", api.handleInstallConfig)
+	mux.HandleFunc("GET /v1/installs/{installKey}/products", api.handleInstallProducts)
 	mux.HandleFunc("POST /v1/installs/{installKey}/turns", api.handleInstallTurn)
 	mux.HandleFunc("POST /v1/installs/{installKey}/inquiries", api.handleInstallInquiry)
 	mux.HandleFunc("POST /v1/installs/{installKey}/transcriptions", api.handleInstallTranscription)
+	mux.HandleFunc("GET /v1/demo/stub-pay/{paymentID}", api.handleStubPayGet)
+	mux.HandleFunc("POST /v1/demo/stub-pay/{paymentID}/succeed", api.handleStubPaySucceed)
 
 	mux.HandleFunc("GET /v1/studio/tiers", api.handleStudioTiers)
 	mux.HandleFunc("GET /v1/studio/settings", api.handleStudioSettingsGet)

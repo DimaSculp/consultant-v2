@@ -141,9 +141,21 @@ func (a *API) handleInstallTurn(w http.ResponseWriter, r *http.Request) {
 			history = append(history, dialogue.Turn{Role: t.Role, Content: t.Content})
 		}
 	}
+	persona := dialogue.PersonaForStyle(req.Style)
+	if a.DB != nil && rec.WorkspaceID != "" && rec.SiteID != "" {
+		if prompt, tone, action, err := install.LoadPersona(r.Context(), a.DB, rec.WorkspaceID, rec.SiteID); err == nil && strings.TrimSpace(prompt) != "" {
+			persona.SystemPrompt = prompt
+			if strings.TrimSpace(tone) != "" {
+				persona.Tone = tone
+			}
+			if strings.TrimSpace(action) != "" {
+				persona.TargetAction = action
+			}
+		}
+	}
 	reply, err := a.Dialogue.Reply(r.Context(), dialogue.Thread{
 		ID: threadID, WorkspaceID: rec.WorkspaceID, SiteID: rec.SiteID,
-	}, dialogue.PersonaForStyle(req.Style), history, req.Message)
+	}, persona, history, req.Message)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -157,6 +169,9 @@ func (a *API) handleInstallTurn(w http.ResponseWriter, r *http.Request) {
 		"content":    reply.Content,
 		"offer_lead": reply.OfferLead,
 		"model":      reply.Model,
+	}
+	if reply.AgentStatus != "" {
+		out["agent_status"] = reply.AgentStatus
 	}
 	if len(reply.Cards) > 0 {
 		out["cards"] = reply.Cards
