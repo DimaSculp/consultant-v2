@@ -19,6 +19,9 @@ import (
 //go:embed faq.txt
 var faqFS embed.FS
 
+//go:embed demo_kb/*
+var demoKBFS embed.FS
+
 const (
 	FixedInstallKey     = "ik_754_sales_demo"
 	DemoStoreInstallKey = "ik_754_demo_store"
@@ -26,8 +29,16 @@ const (
 	SiteName            = "754studio.ru"
 	DemoStoreSiteName   = "Demo Store DIY"
 	DocTitle            = "754Studio Product FAQ"
-	DemoStoreDocTitle   = "Demo Store FAQ"
 )
+
+const demoStoreSystemPrompt = `Ты — консультант демо-магазина строительных инструментов «DIY Pro».
+Помогай подобрать товар по задаче и бюджету, сравнивай позиции, предлагай аналоги если нет в наличии.
+Цены и остатки бери только через инструменты каталога/корзины (search_catalog, cart_*), не выдумывай.
+Перед выставлением счёта (create_checkout) обязательно запроси email или телефон для чека 54-ФЗ.
+Не называй платёжных провайдеров — говори «счёт / оплата в чате».
+Опирайся на базу знаний (доставка, возврат, FAQ, прайс-ориентир). Язык: русский.`
+
+const demoStoreTone = `СТИЛЬ: деловой, коротко, по делу. Обращение на «вы». Структура: тезис → 1–3 пункта → уточняющий вопрос.`
 
 type Bootstrap struct {
 	InstallKey   string   `json:"install_key"`
@@ -215,20 +226,22 @@ func (s *Seeder) ensureDemoStoreLocked(ctx context.Context, workspaceID string) 
 		if err != nil {
 			return Bootstrap{}, err
 		}
+	} else {
 		_, _ = s.DB.ExecContext(ctx, `
-			UPDATE site_personas SET
-				system_prompt = $3,
-				tone = $4,
-				target_action = 'purchase',
-				updated_at = now()
-			WHERE workspace_id = $1::uuid AND site_id = $2::uuid`,
-			workspaceID, siteID,
-			`Ты — консультант демо-магазина строительных инструментов «DIY Pro».
-Помогай подобрать товар по задаче и бюджету, сравнивай позиции, предлагай аналоги если нет в наличии.
-Цены и остатки бери только через инструменты каталога/корзины. Перед выставлением счёта спроси email или телефон для чека.
-Не называй платёжных провайдеров — говори «счёт / оплата в чате». Язык: русский.`,
-			`СТИЛЬ: деловой, коротко, по делу. Обращение на «вы».`)
+			UPDATE sites SET name = $3, updated_at = now()
+			WHERE id = $1::uuid AND workspace_id = $2::uuid`, siteID, workspaceID, DemoStoreSiteName)
 	}
+	// Always refresh persona so cabinet shows the prepared demo prompts.
+	_, _ = s.DB.ExecContext(ctx, `
+		INSERT INTO site_personas (workspace_id, site_id, system_prompt, target_action, tone)
+		VALUES ($1::uuid, $2::uuid, $3, 'purchase', $4)
+		ON CONFLICT (site_id) DO UPDATE SET
+			system_prompt = EXCLUDED.system_prompt,
+			tone = EXCLUDED.tone,
+			target_action = EXCLUDED.target_action,
+			updated_at = now()`,
+		workspaceID, siteID, demoStoreSystemPrompt, demoStoreTone)
+
 	rec := install.Record{
 		Key: DemoStoreInstallKey, WorkspaceID: workspaceID, SiteID: siteID,
 		Title: "DIY Pro", AllowedOrigin: defaultAllowedOrigins(),
@@ -237,7 +250,7 @@ func (s *Seeder) ensureDemoStoreLocked(ctx context.Context, workspaceID string) 
 		return Bootstrap{}, err
 	}
 	s.seedDemoProducts(ctx, workspaceID, siteID)
-	s.ensureDemoFAQ(ctx, workspaceID, siteID)
+	s.ensureDemoKnowledge(ctx, workspaceID, siteID)
 	return Bootstrap{
 		InstallKey:   DemoStoreInstallKey,
 		Welcome:      "Здравствуйте! Я консультант DIY Pro — подберу инструмент и оформлю счёт в чате.",
@@ -272,28 +285,42 @@ func (s *Seeder) ensureDemoOwner(ctx context.Context, workspaceID string) {
 	slog.Info("demo cabinet owner seeded", "email", email)
 }
 
-func (s *Seeder) ensureDemoFAQ(ctx context.Context, workspaceID, siteID string) {
+func (s *Seeder) ensureDemoKnowledge(ctx context.Context, workspaceID, siteID string) {
 	if s.Library == nil {
 		return
 	}
-	var n int
-	_ = s.DB.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM library_documents
-		WHERE workspace_id = $1::uuid AND site_id = $2::uuid AND title = $3`,
-		workspaceID, siteID, DemoStoreDocTitle).Scan(&n)
-	if n > 0 {
-		return
-	}
-	body := `Доставка по городу 1–2 дня, по РФ — СДЭК от 3 дней.
-Самовывоз со склада Бутово бесплатно.
-Гарантия на электроинструмент — 12 месяцев.
-Оплата в чате: консультант соберёт корзину и выставит счёт; для чека нужен email или телефон.
-Возврат в течение 14 дней при сохранении товарного вида.`
-	_, err := s.Library.IngestText(ctx, library.IngestFileInput{
-		WorkspaceID: workspaceID, SiteID: siteID, Title: DemoStoreDocTitle, Content: body,
-	})
-	if err != nil {
-		slog.Warn("demo store faq", "err", err)
+	_, _ = s.DB.ExecContext(ctx, `
+		DELETE FROM library_documents
+		WHERE workspace_id = $1::uuid AND site_id = $2::uuid AND title = 'Demo Store FAQ'`,
+		workspaceID, siteID)
+
+	files := []string{"faq.md", "delivery.md", "returns.md", "price-list.md"}
+	for _, name := range files {
+		body, err := demoKBFS.ReadFile("demo_kb/" + name)
+		if err != nil {
+			slog.Warn("demo kb read", "file", name, "err", err)
+			continue
+		}
+		content := string(body)
+		var existingID string
+		_ = s.DB.QueryRowContext(ctx, `
+			SELECT id::text FROM library_documents
+			WHERE workspace_id = $1::uuid AND site_id = $2::uuid AND title = $3
+			ORDER BY created_at DESC LIMIT 1`, workspaceID, siteID, name).Scan(&existingID)
+		if existingID != "" {
+			var oldBody string
+			_ = s.DB.QueryRowContext(ctx, `
+				SELECT COALESCE(body_text, '') FROM library_documents WHERE id = $1::uuid`, existingID).Scan(&oldBody)
+			if oldBody == content {
+				continue
+			}
+			_ = s.Library.DeleteDocument(ctx, workspaceID, siteID, existingID)
+		}
+		if _, err := s.Library.IngestText(ctx, library.IngestFileInput{
+			WorkspaceID: workspaceID, SiteID: siteID, Title: name, Content: content,
+		}); err != nil {
+			slog.Warn("demo kb ingest", "file", name, "err", err)
+		}
 	}
 }
 

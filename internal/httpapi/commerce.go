@@ -4,6 +4,41 @@ import (
 	"net/http"
 )
 
+func (a *API) handleSiteProducts(w http.ResponseWriter, r *http.Request) {
+	member, err := a.memberFromRequest(r)
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	siteID := r.PathValue("siteID")
+	if err := a.ensureSiteOwned(r, member, siteID); err != nil {
+		writeError(w, http.StatusNotFound, "site not found")
+		return
+	}
+	if a.Commerce == nil {
+		writeError(w, http.StatusServiceUnavailable, "commerce unavailable")
+		return
+	}
+	products, err := a.Commerce.SearchProducts(r.Context(), member.WorkspaceID, siteID, "", "", 0, false)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	out := make([]map[string]any, 0, len(products))
+	for _, p := range products {
+		out = append(out, map[string]any{
+			"product_id":  p.ID,
+			"sku":         p.SKU,
+			"title":       p.Title,
+			"description": p.Description,
+			"category":    p.Category,
+			"price_rub":   p.PriceKopeks / 100,
+			"stock":       p.Stock,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"products": out})
+}
+
 func (a *API) handleInstallProducts(w http.ResponseWriter, r *http.Request) {
 	rec, ok := a.lookupInstall(r)
 	if !ok {

@@ -65,6 +65,7 @@ func NewMux(api *API) *http.ServeMux {
 	mux.HandleFunc("POST /v1/sites/{siteID}/library/text", api.handleIngestText)
 	mux.HandleFunc("POST /v1/sites/{siteID}/library/markdown", api.handleIngestMarkdown)
 	mux.HandleFunc("DELETE /v1/sites/{siteID}/library/{documentID}", api.handleDeleteLibraryDoc)
+	mux.HandleFunc("GET /v1/sites/{siteID}/products", api.handleSiteProducts)
 
 	mux.HandleFunc("GET /v1/billing/tiers", api.handlePublicTiers)
 	mux.HandleFunc("GET /v1/billing/subscription", api.handleSubscription)

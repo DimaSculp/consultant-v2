@@ -317,13 +317,14 @@ func (a *API) handleListLibrary(w http.ResponseWriter, r *http.Request) {
 		Title     string `json:"title"`
 		Status    string `json:"status"`
 		ErrorText string `json:"error_text,omitempty"`
+		BodyText  string `json:"body_text,omitempty"`
 		CreatedAt string `json:"created_at"`
 	}
 	out := make([]docOut, 0, len(docs))
 	for _, d := range docs {
 		out = append(out, docOut{
 			ID: d.ID, Title: d.Title, Status: d.Status, ErrorText: d.ErrorText,
-			CreatedAt: d.CreatedAt.UTC().Format(time.RFC3339),
+			BodyText: d.BodyText, CreatedAt: d.CreatedAt.UTC().Format(time.RFC3339),
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"documents": out})
