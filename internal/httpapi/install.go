@@ -151,6 +151,11 @@ func (a *API) handleInstallTurn(w http.ResponseWriter, r *http.Request) {
 			if strings.TrimSpace(action) != "" {
 				persona.TargetAction = action
 			}
+			// Merchant / demo-store: do not keep 754 sales forbidden/fallback noise.
+			if action == "purchase" {
+				persona.Forbidden = nil
+				persona.Fallback = "Если товара нет в каталоге — скажи честно и предложи аналог через search_catalog."
+			}
 		}
 	}
 	reply, err := a.Dialogue.Reply(r.Context(), dialogue.Thread{

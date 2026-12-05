@@ -21,18 +21,63 @@ func (s *Service) SearchProducts(ctx context.Context, workspaceID, siteID, query
 	return s.Repo.SearchProducts(ctx, workspaceID, siteID, query, category, maxPriceKopeks, inStockOnly)
 }
 
+// ResolveProductID accepts UUID, SKU, or title fragment from the LLM.
+func (s *Service) ResolveProductID(ctx context.Context, workspaceID, siteID, ref string) (string, error) {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return "", fmt.Errorf("product_id required")
+	}
+	if _, err := s.Repo.GetProduct(ctx, workspaceID, siteID, ref); err == nil {
+		return ref, nil
+	}
+	found, err := s.Repo.SearchProducts(ctx, workspaceID, siteID, ref, "", 0, false)
+	if err != nil {
+		return "", err
+	}
+	if len(found) == 0 {
+		return "", fmt.Errorf("product not found: %s", ref)
+	}
+	tokens := searchTokens(ref)
+	bestID := found[0].ID
+	bestScore := -1
+	for _, p := range found {
+		hay := strings.ToLower(p.Title + " " + p.SKU + " " + p.Category)
+		if strings.EqualFold(p.SKU, ref) || strings.EqualFold(p.Title, ref) {
+			return p.ID, nil
+		}
+		score := 0
+		for _, t := range tokens {
+			if strings.Contains(hay, t) {
+				score++
+			}
+			if alt, ok := brandAliases[t]; ok && strings.Contains(hay, alt) {
+				score++
+			}
+		}
+		if score > bestScore {
+			bestScore = score
+			bestID = p.ID
+		}
+	}
+	return bestID, nil
+}
+
 func (s *Service) AddToCart(ctx context.Context, workspaceID, siteID, threadID, productID string, qty int) (Cart, error) {
 	if qty <= 0 {
-		return Cart{}, fmt.Errorf("quantity must be > 0")
+		qty = 1
 	}
-	p, err := s.Repo.GetProduct(ctx, workspaceID, siteID, productID)
+	resolved, err := s.ResolveProductID(ctx, workspaceID, siteID, productID)
+	if err != nil {
+		return Cart{}, err
+	}
+	p, err := s.Repo.GetProduct(ctx, workspaceID, siteID, resolved)
 	if err != nil {
 		return Cart{}, fmt.Errorf("product not found")
 	}
 	if qty > p.Stock {
 		return Cart{}, fmt.Errorf("not enough stock: available %d", p.Stock)
 	}
-	if err := s.Repo.UpsertCartLine(ctx, workspaceID, siteID, threadID, productID, qty); err != nil {
+	if err := s.Repo.UpsertCartLine(ctx, workspaceID, siteID, threadID, resolved, qty); err != nil {
 		return Cart{}, err
 	}
 	return s.Repo.GetCart(ctx, workspaceID, siteID, threadID)
@@ -41,6 +86,23 @@ func (s *Service) AddToCart(ctx context.Context, workspaceID, siteID, threadID, 
 func (s *Service) RemoveFromCart(ctx context.Context, workspaceID, siteID, threadID, productID string) (Cart, error) {
 	if err := s.Repo.RemoveCartLine(ctx, threadID, productID); err != nil {
 		return Cart{}, err
+	}
+	return s.Repo.GetCart(ctx, workspaceID, siteID, threadID)
+}
+
+func (s *Service) ClearCart(ctx context.Context, threadID string) error {
+	return s.Repo.ClearCart(ctx, threadID)
+}
+
+// SetCartProducts replaces the cart with exactly these product IDs (qty 1 each).
+func (s *Service) SetCartProducts(ctx context.Context, workspaceID, siteID, threadID string, productIDs []string) (Cart, error) {
+	if err := s.Repo.ClearCart(ctx, threadID); err != nil {
+		return Cart{}, err
+	}
+	for _, id := range productIDs {
+		if _, err := s.AddToCart(ctx, workspaceID, siteID, threadID, id, 1); err != nil {
+			return Cart{}, err
+		}
 	}
 	return s.Repo.GetCart(ctx, workspaceID, siteID, threadID)
 }

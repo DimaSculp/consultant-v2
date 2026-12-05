@@ -16,6 +16,75 @@ type Repository struct {
 
 func NewRepository(db *sql.DB) *Repository { return &Repository{DB: db} }
 
+var brandAliases = map[string]string{
+	"бош": "bosch", "bosch": "bosch",
+	"макита": "makita", "makita": "makita",
+	"деволт": "dewalt", "девалт": "dewalt", "dewalt": "dewalt",
+	"метабо": "metabo", "metabo": "metabo",
+	"стенли": "stanley", "stanley": "stanley",
+	"кондрол": "condtrol", "condtrol": "condtrol",
+}
+
+var searchStop = map[string]bool{
+	"и": true, "или": true, "в": true, "на": true, "для": true, "с": true, "по": true,
+	"the": true, "a": true, "an": true, "of": true,
+	"не": true, "надо": true, "нужен": true, "нужна": true, "нужно": true,
+	"вот": true, "этот": true, "эта": true, "эти": true, "возьму": true, "добавь": true,
+	"пожалуйста": true, "ещё": true, "еще": true,
+	"хочу": true, "купить": true, "куплю": true, "взять": true, "нужны": true,
+	"товар": true, "товары": true, "только": true, "есть": true, "до": true,
+}
+
+// searchTokens splits a free-text query into ILIKE tokens, expanding brand aliases.
+func searchTokens(query string) []string {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return nil
+	}
+	fields := strings.FieldsFunc(q, func(r rune) bool {
+		return r == ' ' || r == ',' || r == ';' || r == '/' || r == '|' || r == '+' ||
+			r == '(' || r == ')' || r == '"' || r == '\'' || r == '«' || r == '»'
+	})
+	seen := map[string]bool{}
+	var out []string
+	add := func(t string) {
+		t = strings.TrimSpace(stemRuToken(t))
+		if len([]rune(t)) < 2 || searchStop[t] || seen[t] {
+			return
+		}
+		seen[t] = true
+		out = append(out, t)
+	}
+	for _, f := range fields {
+		add(f)
+		if alt, ok := brandAliases[f]; ok {
+			add(alt)
+		}
+		if alt, ok := brandAliases[stemRuToken(f)]; ok {
+			add(alt)
+		}
+	}
+	// Whole phrase as last resort if nothing useful was tokenized.
+	if len(out) == 0 && len(q) >= 2 {
+		out = append(out, q)
+	}
+	return out
+}
+
+func stemRuToken(t string) string {
+	r := []rune(strings.ToLower(strings.TrimSpace(t)))
+	if len(r) < 5 {
+		return string(r)
+	}
+	for _, suf := range []string{"ами", "ями", "ому", "ему", "ой", "ей", "ом", "ем", "ую", "юю", "ые", "ие", "ая", "яя", "у", "а", "я", "е", "ы", "и"} {
+		sr := []rune(suf)
+		if len(r) > len(sr)+3 && string(r[len(r)-len(sr):]) == suf {
+			return string(r[:len(r)-len(sr)])
+		}
+	}
+	return string(r)
+}
+
 func (r *Repository) SearchProducts(ctx context.Context, workspaceID, siteID, query, category string, maxPriceKopeks int64, inStockOnly bool) ([]Product, error) {
 	var b strings.Builder
 	args := []any{workspaceID, siteID}
@@ -25,10 +94,24 @@ func (r *Repository) SearchProducts(ctx context.Context, workspaceID, siteID, qu
 		FROM products
 		WHERE workspace_id = $1::uuid AND site_id = $2::uuid`)
 	n := 3
-	if strings.TrimSpace(query) != "" {
-		b.WriteString(fmt.Sprintf(` AND (title ILIKE $%d OR description ILIKE $%d OR sku ILIKE $%d OR category ILIKE $%d)`, n, n, n, n))
-		args = append(args, "%"+strings.TrimSpace(query)+"%")
-		n++
+	tokens := searchTokens(query)
+	if len(tokens) > 0 {
+		// Single token: OR across fields. Multiple tokens: AND (each token must match),
+		// so "хочу купить рулетку" does not match half the catalog via loose ORs.
+		joiner := " OR "
+		if len(tokens) > 1 {
+			joiner = " AND "
+		}
+		b.WriteString(` AND (`)
+		for i, tok := range tokens {
+			if i > 0 {
+				b.WriteString(joiner)
+			}
+			b.WriteString(fmt.Sprintf(`(title ILIKE $%d OR description ILIKE $%d OR sku ILIKE $%d OR category ILIKE $%d)`, n, n, n, n))
+			args = append(args, "%"+tok+"%")
+			n++
+		}
+		b.WriteString(`)`)
 	}
 	if strings.TrimSpace(category) != "" {
 		b.WriteString(fmt.Sprintf(` AND category ILIKE $%d`, n))
@@ -89,6 +172,11 @@ func (r *Repository) UpsertCartLine(ctx context.Context, workspaceID, siteID, th
 func (r *Repository) RemoveCartLine(ctx context.Context, threadID, productID string) error {
 	_, err := r.DB.ExecContext(ctx, `
 		DELETE FROM session_carts WHERE thread_id = $1 AND product_id = $2::uuid`, threadID, productID)
+	return err
+}
+
+func (r *Repository) ClearCart(ctx context.Context, threadID string) error {
+	_, err := r.DB.ExecContext(ctx, `DELETE FROM session_carts WHERE thread_id = $1`, threadID)
 	return err
 }
 

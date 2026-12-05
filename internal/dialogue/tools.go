@@ -25,15 +25,15 @@ func commerceTools() []llm.ToolDef {
 		return p
 	}
 	return []llm.ToolDef{
-		llm.FunctionTool("search_catalog", "Search products in the store catalog by query, optional max price in rubles, and in-stock filter. Use this for product picking — never invent prices or stock.",
+		llm.FunctionTool("search_catalog", "Search THIS store catalog. Call before recommending or adding items. Returns product_id, title, price_rub, stock. Never invent SKUs.",
 			obj(map[string]any{
-				"query":         map[string]any{"type": "string"},
+				"query":         map[string]any{"type": "string", "description": "e.g. перфоратор Bosch, перчатки, уровень"},
 				"max_price_rub": map[string]any{"type": "number"},
 				"in_stock_only": map[string]any{"type": "boolean"},
 			}, nil)),
-		llm.FunctionTool("cart_add", "Add or set quantity of a product in the session cart. product_id from search_catalog. quantity must be > 0 and <= stock.",
+		llm.FunctionTool("cart_add", "Add item to cart. Prefer product_id from the latest search_catalog. You may pass title or sku instead — server resolves it. quantity > 0.",
 			obj(map[string]any{
-				"product_id": map[string]any{"type": "string"},
+				"product_id": map[string]any{"type": "string", "description": "UUID from search_catalog, or title/sku text"},
 				"quantity":   map[string]any{"type": "integer"},
 			}, []string{"product_id", "quantity"})),
 		llm.FunctionTool("cart_remove", "Remove a product from the cart.",
@@ -42,7 +42,7 @@ func commerceTools() []llm.ToolDef {
 			}, []string{"product_id"})),
 		llm.FunctionTool("cart_get", "Show current cart with totals from the database.",
 			obj(map[string]any{}, nil)),
-		llm.FunctionTool("create_checkout", "Create payment for the current cart. NEVER pass amount/price — totals come from DB. Requires customer_contact (email or phone) for 54-FZ receipt.",
+		llm.FunctionTool("create_checkout", "Create payment ONLY after the customer confirmed the cart composition (yes/верно) AND gave email/phone. NEVER pass amount/price. Requires customer_contact.",
 			obj(map[string]any{
 				"customer_contact": map[string]any{"type": "string", "description": "Email or phone for the receipt"},
 			}, []string{"customer_contact"})),
@@ -101,6 +101,9 @@ func (s *Service) runTool(ctx context.Context, thread Thread, call llm.ToolCall)
 	case "cart_add":
 		pid, _ := args["product_id"].(string)
 		qty := intFrom(args["quantity"])
+		if qty <= 0 {
+			qty = 1
+		}
 		cart, err := s.Commerce.AddToCart(ctx, thread.WorkspaceID, thread.SiteID, thread.ID, pid, qty)
 		if err != nil {
 			return toolExecResult{JSON: errJSON(err), Stage: "cart_add"}
@@ -123,6 +126,12 @@ func (s *Service) runTool(ctx context.Context, thread Thread, call llm.ToolCall)
 		return toolExecResult{JSON: cartJSON(cart), Cards: []AgentCard{cartCard(cart)}, Stage: "cart_get"}
 
 	case "create_checkout":
+		if !thread.CartConfirmed {
+			return toolExecResult{
+				JSON:  `{"error":"cart not confirmed — show cart, ask «состав верный?», wait for yes, then request contact"}`,
+				Stage: "create_checkout",
+			}
+		}
 		contact, _ := args["customer_contact"].(string)
 		order, err := s.Commerce.CreateOrderAndCheckout(ctx, thread.WorkspaceID, thread.SiteID, thread.ID, contact)
 		if err != nil {
@@ -202,7 +211,7 @@ func cartCard(cart commerce.Cart) AgentCard {
 		Title:        "Корзина",
 		Items:        items,
 		Total:        commerce.FormatRub(cart.TotalKopeks),
-		ConfirmLabel: "Оформить заказ",
+		ConfirmLabel: "Подтвердить состав",
 	}
 }
 
